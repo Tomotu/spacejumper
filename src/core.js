@@ -232,7 +232,7 @@ class Game {
         const a = m > .2 ? f.face : f.aim; f.dashT = DASH_T; f.dashCd = DASH_CD; f.vx = Math.cos(a) * DASH; f.vy = Math.sin(a) * DASH; this.emit('dash', { f, a });
       }
     }
-    if (f.cast) { f.cast.t -= dt; if (f.cast.type !== 'portal' || f.cast.t > .05) f.cast.a = f.aim; if (f.cast.t <= 0) this.release(f); }
+    if (f.cast) { f.cast.t -= dt; if (f.cast.type === 'portal') f.aim = f.cast.a; else f.cast.a = f.aim; if (f.cast.t <= 0) this.release(f); }
     else if (!f.burst && f.strike <= 0) {
       const go = (type, t) => { f.cast = { type, t, max: t, a: f.aim, d: c.dist }; f.calm = Math.min(f.calm, 2); this.emit('cast', { f, what: type, t }); };
       if (c.sup && f.charge >= 1) { f.charge = 0; go('sup', .22); }

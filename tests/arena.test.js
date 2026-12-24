@@ -31,6 +31,10 @@ test('a player can shoot two portals and run through them', () => {
   run(1, { aim: -Math.PI / 2, portal: true }); run(100, { aim: -Math.PI / 2 }); assert.ok(f.portals[1]);
   const before = f.y; run(70, { mx: -1, aim: Math.PI }); assert.equal(f.warps, 1); assert.ok(Math.abs(f.y - before) > 60);
 });
+test('a portal goes where you aimed when you fired, even if aim moves during the wind-up', () => {
+  const g = ready(); g.step([{ ...idle(), aim: Math.PI, portal: true }, idle()]); for (let i = 0; i < 120; i++) g.step([idle(), idle()]);
+  assert.equal(g.fighters[0].portals[0].nx, 1);
+});
 test('walking at a portal off-centre still gets you in', () => {
   for (const off of [-48, -30, 0, 30, 48]) {
     const g = ready(), f = g.fighters[0]; f.portals = [{ x: 40, y: 340, nx: 1, ny: 0, owner: 0 }, { x: 120, y: 40, nx: 0, ny: 1, owner: 0 }]; f.x = 100; f.y = 340 + off;
