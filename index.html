@@ -1,25 +1,37 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="utf-8" />
-  <title>SpaceJumper — Portal Platformer</title>
-  <style>
-    * { margin: 0; padding: 0; box-sizing: border-box; }
-    body {
-      background: #05050f;
-      display: flex;
-      flex-direction: column;
-      justify-content: center;
-      align-items: center;
-      height: 100vh;
-      overflow: hidden;
-      font-family: monospace;
-    }
-  </style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SpaceJumper</title>
+<meta name="claude:search" content="A 2D portal puzzle platformer. You play a baby dragon who breathes blue and orange portals, keeps its speed through them, carries dragon eggs and crosses lava to reach its mother. Six one-screen levels in ruined stone halls at dusk, in the spirit of the Portal games.">
+<link rel="stylesheet" href="src/style.css">
 </head>
 <body>
-  <script src="https://cdn.jsdelivr.net/npm/phaser@3.60.0/dist/phaser.min.js"></script>
-  <script src="src/GameScene.js"></script>
-  <script src="src/main.js"></script>
+<header>
+  <h1>SpaceJumper</h1>
+  <nav id="levels" aria-label="Levels"></nav>
+  <div class="tools">
+    <button id="restart">Restart</button>
+    <button id="mute" aria-pressed="false">Sound on</button>
+  </div>
+</header>
+<main>
+  <div id="stage"><canvas id="game" aria-label="Game"></canvas>
+    <div id="card" hidden><h2 id="cardTitle"></h2><p id="cardText"></p><button id="next"></button></div>
+  </div>
+</main>
+<footer>
+  <p id="hint"></p>
+  <p id="keys"><b>A D</b> move <b>Space</b> jump <b>Left click</b> blue <b>Right click</b> orange <b>E</b> egg <b>R</b> restart</p>
+</footer>
+<div id="touch">
+  <button data-k="left" aria-label="Left">&#9664;</button><button data-k="right" aria-label="Right">&#9654;</button>
+  <button id="color" aria-label="Portal colour">Blue</button><button id="egg">Egg</button>
+  <button data-k="jump">Jump</button>
+</div>
+<script src="src/core.js"></script>
+<script src="src/art.js"></script>
+<script src="src/main.js"></script>
 </body>
 </html>
