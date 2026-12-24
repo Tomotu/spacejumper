@@ -1,313 +1,336 @@
-/* SpaceJumper rules and physics. No DOM in here, so the tests can play the game in Node. */
+/* SpaceJumper arena rules: movement, shots, portals, rounds. No browser code, so tests can run fights in Node. */
 (function (root) {
-const T = 30, COLS = 32, ROWS = 18;
-const G = 1500, RUN = 230, JUMP = 560, MAX_V = 1400, HALF = T; // HALF: half a portal's length
-const STEP = 1 / 120;
+const T = 40, COLS = 26, ROWS = 16, STEP = 1 / 120, HALF = T, R = 17;
+const RUN = 215, DASH = 760, DASH_T = .17, DASH_CD = 2.4, PORTAL_CD = 1.1, PORTAL_DMG = 1.35, BOLT = 1250;
 
-/* Levels are solid stone, then carved and filled. Each op is [tile, x, y, w, h].
-   '.' air   '#' stone   'W' moonstone (takes portals)   '^' lava   'D' gate */
-const LEVELS = [
-  { name: 'First breath', hint: 'You breathe portals. They only stick to pale moonstone. Put one on each side of the lava and walk through.',
-    start: [6, 15], exit: [25, 15],
-    ops: [['.',1,2,30,13], ['^',10,15,12,1], ['W',0,10,1,5], ['W',31,10,1,5]] },
-  { name: 'Top shelf', hint: 'Your wings are still too small for that ledge. There is moonstone above it, though.',
-    start: [10, 15], exit: [25, 7],
-    ops: [['.',1,2,30,13], ['#',22,7,9,8], ['W',0,10,1,5], ['W',31,2,1,5]] },
-  { name: 'Swoop', hint: 'Speed survives the trip. Fall into the floor, fly out of the wall.',
-    start: [6, 5], exit: [27, 15],
-    ops: [['.',1,1,30,14], ['#',4,5,4,1], ['#',9,1,1,6], ['W',0,7,1,6], ['W',1,15,3,1], ['^',7,15,8,1]] },
-  { name: 'Egg sitting', hint: 'The gate stays open while something sits on the plate. An egg will do. Pick it up with E.',
-    start: [9, 15], exit: [28, 15], egg: [2, 6], button: [17, 15],
-    ops: [['.',1,1,30,14], ['#',1,6,4,1], ['W',0,1,1,5], ['W',11,15,4,1], ['#',23,1,1,11], ['D',23,12,1,3]] },
-  { name: 'Terminal velocity', hint: 'Floor to ceiling, round and round. When you are fast enough, move one portal to the wall.',
-    start: [6, 15], exit: [28, 15],
-    ops: [['.',1,1,30,14], ['W',1,15,4,1], ['W',1,0,4,1], ['W',0,3,1,7], ['^',9,15,16,1]] },
-  { name: 'The last egg', hint: 'Fetch the egg from the ledge, then take it over the lava with you.',
-    start: [7, 15], exit: [28, 15], egg: [7, 8], button: [22, 15],
-    ops: [['.',1,1,30,14], ['W',1,15,4,1], ['W',1,0,4,1], ['W',0,3,1,4], ['#',5,8,5,1],
-          ['^',10,15,10,1], ['#',25,1,1,11], ['D',25,12,1,3]] },
+/* Each attack fires `n` shots across `spread` radians, `gap` seconds apart. */
+const DRAGONS = [
+  { id: 'cinder', name: 'Cinder', role: 'Close-range burner', hp: 4300, speed: 1.02, reload: 1.35, range: 235,
+    atk: { n: 6, spread: .62, gap: 0, dmg: 215, v: 640, r: 9, kind: 'flame' }, need: 2600, sup: 'meteor', supName: 'Meteor',
+    text: 'A cone of fire. Brutal up close. Meteor explodes and leaves the ground burning.' },
+  { id: 'rime', name: 'Rime', role: 'Long-range sniper', hp: 3300, speed: 1, reload: 1.5, range: 560,
+    atk: { n: 1, spread: 0, gap: 0, dmg: 890, v: 940, r: 8, kind: 'lance', slow: .7 }, need: 2500, sup: 'nova', supName: 'Shatter',
+    text: 'One heavy ice lance that slows. Shatter sends shards out in every direction.' },
+  { id: 'volt', name: 'Volt', role: 'Ricochet striker', hp: 3500, speed: 1.08, reload: 1.3, range: 480,
+    atk: { n: 4, spread: .1, gap: .06, dmg: 190, v: 800, r: 6, kind: 'bolt', bounce: 2 }, need: 2500, sup: 'strike', supName: 'Thunderstrike',
+    text: 'Bolts bounce off walls. Thunderstrike tears straight through a rival.' },
+  { id: 'grave', name: 'Grave', role: 'Life-stealing brute', hp: 5000, speed: .96, reload: 1.45, range: 200,
+    atk: { n: 3, spread: .7, gap: 0, dmg: 370, v: 600, r: 15, kind: 'scythe', pierce: true, leech: .22 }, need: 2700, sup: 'well', supName: 'Black maw',
+    text: 'Wide scythes that heal on hit. Black maw drags rivals in and crushes them.' },
 ];
 
-function buildGrid(level) {
-  const g = Array.from({ length: ROWS }, () => Array(COLS).fill('#'));
-  for (const [c, x, y, w, h] of level.ops)
-    for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) g[j][i] = c;
+/* Left half of each map; the right half is the same thing turned around. '#' wall, '~' reeds, '^' lava. */
+const MAPS = [
+  { name: 'Obsidian court', ops: [['#',4,4,3,1], ['#',4,4,1,3], ['#',9,1,1,3], ['#',11,6,1,2], ['#',7,10,3,1], ['^',12,7,2,2], ['~',1,9,3,2], ['~',7,6,2,2], ['~',11,12,2,2]] },
+  { name: 'The gauntlet', ops: [['#',5,3,1,4], ['#',5,9,1,3], ['#',8,5,4,1], ['#',9,12,3,1], ['^',8,7,2,2], ['~',7,1,3,2], ['~',11,7,4,2], ['~',2,12,2,2]] },
+];
+function buildGrid(map) {
+  const g = Array.from({ length: ROWS }, (_, y) => Array.from({ length: COLS }, (_, x) => !x || !y || x === COLS - 1 || y === ROWS - 1 ? '#' : '.'));
+  for (const [c, x, y, w, h] of map.ops) for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) {
+    g[j][i] = c; g[ROWS - 1 - j][COLS - 1 - i] = c;
+  }
   return g;
 }
 
-/* ---- portal geometry ---- */
-const tangent = p => p.nx ? [0, 1] : [1, 0];
-/* Walls to walls and floors to floors keep "along the surface" as it is, so you
-   leave upright. Between a wall and a floor the world is rotated, never mirrored. */
-function side(a, b) {
-  if (!!a.nx === !!b.nx) return 1;
-  const det = p => { const [tx, ty] = tangent(p); return p.nx * ty - p.ny * tx; };
-  return -det(a) * det(b);
+/* ---- portals: seen from above, going through is a pure turn ---- */
+const tangent = p => [-p.ny, p.nx];
+function portalMatrix(a, b) {            // canvas-style matrix from the space at a to the space at b
+  const c = -(a.nx * b.nx + a.ny * b.ny), s = -(a.nx * b.ny - a.ny * b.nx);
+  return [c, s, -s, c, b.x - c * a.x + s * a.y, b.y - s * a.x - c * a.y];
 }
-/* Canvas-style matrix [a,b,c,d,e,f] carrying the space at portal a to portal b. */
-function portalMatrix(a, b) {
-  const s = side(a, b), [tx, ty] = tangent(a), [ux, uy] = tangent(b);
-  const m = [-b.nx * a.nx + s * ux * tx, -b.ny * a.nx + s * uy * tx,
-             -b.nx * a.ny + s * ux * ty, -b.ny * a.ny + s * uy * ty];
-  return [...m, b.x - m[0] * a.x - m[2] * a.y, b.y - m[1] * a.x - m[3] * a.y];
-}
+const mapPoint = (m, x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const turn = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
 
 class Game {
-  constructor(index = 0) { this.load(index); }
+  /* mode: 'duel' (first to 3 rounds) or 'brawl' (first to `goal` knockouts, with respawns) */
+  constructor({ dragons, mode = 'duel', map = 0, rng = Math.random }) {
+    Object.assign(this, { mode, rng, map: MAPS[map], grid: buildGrid(MAPS[map]), goal: mode === 'duel' ? 3 : 6 });
+    this.fighters = dragons.map((d, i) => ({ id: i, kit: DRAGONS[d], wins: 0, kos: 0 }));
+    this.events = []; this.round = 0; this.over = null;
+    this.newRound();
+  }
+  emit(type, d) { this.events.push({ type, ...d }); }
 
-  load(index) {
-    this.index = index;
-    this.level = LEVELS[index];
-    this.grid = buildGrid(this.level);
-    this.portals = [null, null];            // 0 blue, 1 orange
-    this.time = 0; this.deaths = 0; this.won = false;
-    this.doorOpen = false; this.pressed = false;
-    this.events = [];
-    const { start, egg } = this.level;
-    this.player = this.body(10, 20, start);
-    Object.assign(this.player, { face: 1, coyote: 0, buffer: 0, jumping: false, hold: null });
-    this.egg = egg ? this.body(13, 13, egg) : null;
-    this.bodies = this.egg ? [this.player, this.egg] : [this.player];
+  newRound() {
+    this.round++; this.shots = []; this.bolts = []; this.zones = []; this.time = 0; this.countdown = 2.4; this.ending = 0; this.inset = 0;
+    const spots = this.mode === 'duel' ? [[2, 7.5], [23, 7.5]] : [[2, 2], [23, 13], [23, 2], [2, 13]];
+    this.fighters.forEach((f, i) => { f.portals = [null, null]; this.spawn(f, spots[i % spots.length]); });
+    this.emit('round', { n: this.round });
+  }
+  spawn(f, [cx, cy]) {
+    const x = (cx + .5) * T, y = (cy + .5) * T, a = Math.atan2(ROWS * T / 2 - y, COLS * T / 2 - x);
+    Object.assign(f, { x, y, r: R, vx: 0, vy: 0, aim: a, face: a, hp: f.kit.hp, ammo: 3, load: 0, charge: f.charge || 0, dead: false, respawn: 0,
+      cast: null, burst: null, next: 0, dashT: 0, dashCd: 0, portalCd: 0, slow: 0, boost: 0, safe: 1, calm: 9, shown: 0, strike: 0, struck: null });
+    this.emit('spawn', { f });
   }
 
-  /* spot is a tile column and the row of the floor under it */
-  body(hw, hh, [cx, row]) {
-    const x = cx * T + T / 2, y = row * T - hh;
-    return { hw, hh, x, y, vx: 0, vy: 0, ground: false, sx: x, sy: y, warp: null, warpT: 0 };
+  tile(x, y) { return this.grid[y]?.[x] ?? '#'; }
+  at(x, y) { return this.tile(Math.floor(x / T), Math.floor(y / T)); }
+  solid(x, y) { return this.tile(x, y) === '#'; }
+
+  /* every open pair, as [portal, twin] in both directions */
+  links() {
+    const out = [];
+    for (const f of this.fighters) { const [a, b] = f.portals; if (a && b) out.push([a, b], [b, a]); }
+    return out;
   }
+  local(p, x, y) { const [tx, ty] = tangent(p), rx = x - p.x, ry = y - p.y; return { d: rx * p.nx + ry * p.ny, o: rx * tx + ry * ty }; }
 
-  emit(type, data) { this.events.push({ type, ...data }); }
-
-  tile(x, y) { return y < 0 || y >= ROWS || x < 0 || x >= COLS ? '#' : this.grid[y][x]; }
-  solidTile(x, y) {
-    const c = this.tile(x, y);
-    return c === '#' || c === 'W' || (c === 'D' && !this.doorOpen);
-  }
-
-  get linked() { return this.portals[0] && this.portals[1]; }
-
-  /* d: distance in front of the portal, o: offset along it, hn/ht: half sizes on those axes */
-  local(p, b, x = b.x, y = b.y) {
-    const [tx, ty] = tangent(p), rx = x - p.x, ry = y - p.y;
-    return { d: rx * p.nx + ry * p.ny, o: rx * tx + ry * ty,
-             hn: p.nx ? b.hw : b.hh, ht: p.nx ? b.hh : b.hw };
-  }
-
-  /* Would body b hit something at x,y? Whatever part of it is through an open portal
-     is left out, which is what lets it pass into a solid wall. */
-  hits(b, x, y) {
-    let l = x - b.hw, r = x + b.hw, t = y - b.hh, u = y + b.hh;
-    if (this.linked) for (const p of this.portals) {
-      const q = this.local(p, b, x, y);
-      if (q.d > -8 && q.d < q.hn && Math.abs(q.o) + q.ht <= HALF + 0.01) {
-        if (p.nx > 0) l = Math.max(l, p.x); else if (p.nx < 0) r = Math.min(r, p.x);
-        else if (p.ny > 0) t = Math.max(t, p.y); else u = Math.min(u, p.y);
+  /* The part of a body that is through an open portal is ignored, so it can pass into the wall. */
+  hits(x, y, r, links) {
+    let l = x - r, u = x + r, t = y - r, b = y + r;
+    for (const [p] of links) {
+      const q = this.local(p, x, y);
+      if (q.d > -9 && q.d < r && Math.abs(q.o) + r <= HALF + .01) {
+        if (p.nx > 0) l = Math.max(l, p.x); else if (p.nx < 0) u = Math.min(u, p.x);
+        else if (p.ny > 0) t = Math.max(t, p.y); else b = Math.min(b, p.y);
       }
     }
     const e = 1e-3;
-    for (let j = Math.floor((t + e) / T); j <= Math.floor((u - e) / T); j++)
-      for (let i = Math.floor((l + e) / T); i <= Math.floor((r - e) / T); i++)
-        if (this.solidTile(i, j)) return true;
+    for (let j = Math.floor((t + e) / T); j <= Math.floor((b - e) / T); j++)
+      for (let i = Math.floor((l + e) / T); i <= Math.floor((u - e) / T); i++) if (this.solid(i, j)) return true;
     return false;
   }
 
-  /* Moves in slices of at most 4px so nothing tunnels, even at full speed. */
-  move(b, dt) {
-    b.ground = false;
-    const n = Math.max(1, Math.ceil(Math.max(Math.abs(b.vx), Math.abs(b.vy)) * dt / 4));
+  /* Moves b; returns 'x' or 'y' if a wall stopped it on that axis. */
+  move(b, dt, links) {
+    const n = Math.max(1, Math.ceil(Math.max(Math.abs(b.vx), Math.abs(b.vy)) * dt / 5));
+    let hit = '';
     for (let i = 0; i < n; i++) {
-      for (const [pos, vel] of [['x', 'vx'], ['y', 'vy']]) {
-        const from = b[pos], to = from + b[vel] * dt / n;
-        const at = v => pos === 'x' ? this.hits(b, v, b.y) : this.hits(b, b.x, v);
-        if (!at(to)) { b[pos] = to; continue; }
-        let ok = from, bad = to;
-        for (let k = 0; k < 10; k++) { const m = (ok + bad) / 2; if (at(m)) bad = m; else ok = m; }
-        b[pos] = ok;
-        if (pos === 'y' && b.vy > 0) { b.ground = true; b.landed = b.vy; }
-        b[vel] = 0;
-      }
-      this.cross(b);
+      const nx = b.x + b.vx * dt / n; if (!this.hits(nx, b.y, b.r, links)) b.x = nx; else { hit = 'x'; if (b.shot) return hit; b.vx = 0; }
+      const ny = b.y + b.vy * dt / n; if (!this.hits(b.x, ny, b.r, links)) b.y = ny; else { hit = 'y'; if (b.shot) return hit; b.vy = 0; }
+      this.cross(b, links);
     }
+    return hit;
   }
-
-  cross(b) {
-    if (!this.linked) return;
-    for (let i = 0; i < 2; i++) {
-      const p = this.portals[i], q = this.portals[1 - i], a = this.local(p, b);
-      if (!(a.d < 0 && a.d > -8 && Math.abs(a.o) + a.ht <= HALF + 0.5)) continue;
-      const s = side(p, q), [tx, ty] = tangent(p), [ux, uy] = tangent(q);
-      const lim = HALF - (q.nx ? b.hh : b.hw);
-      const o = Math.max(-lim, Math.min(lim, s * a.o)), d = -a.d;
-      const vt = s * (b.vx * tx + b.vy * ty);
-      let vn = -(b.vx * p.nx + b.vy * p.ny);
-      vn = Math.max(vn, q.ny < 0 ? 330 : q.nx ? 110 : 0);   // always enough to get clear
-      b.x = q.x + q.nx * d + ux * o; b.y = q.y + q.ny * d + uy * o;
-      b.vx = q.nx * vn + ux * vt;    b.vy = q.ny * vn + uy * vt;
-      b.warp = portalMatrix(p, q).slice(0, 4); b.warpT = 1;
-      b.jumping = false; b.coyote = 0; b.ground = false;
-      this.emit('warp', { x: q.x, y: q.y, color: 1 - i, speed: Math.hypot(b.vx, b.vy), who: b });
+  cross(b, links) {
+    for (const [p, q] of links) {
+      const a = this.local(p, b.x, b.y);
+      if (!(a.d < 0 && a.d > -9 && Math.abs(a.o) + b.r <= HALF + .5)) continue;
+      const m = portalMatrix(p, q), [x, y] = mapPoint(m, b.x, b.y), vx = b.vx, vy = b.vy;
+      b.x = x; b.y = y; b.vx = m[0] * vx + m[2] * vy; b.vy = m[1] * vx + m[3] * vy;
+      if (b.shot) b.warped = true;
+      else {                                          // dragons are slung out of the far side
+        const v = Math.max(420, Math.hypot(b.vx, b.vy)), t = Math.atan2(m[1], m[0]);
+        b.vx = q.nx * v * .9 + b.vx * .2; b.vy = q.ny * v * .9 + b.vy * .2; b.boost = .32; b.aim += t; b.face += t;
+        if (b.cast) b.cast.a += t;
+        b.warps = (b.warps || 0) + 1;
+      }
+      this.emit('warp', { b, m, x: q.x, y: q.y, nx: q.nx, ny: q.ny, owner: q.owner, fighter: !b.shot });
       return;
     }
   }
 
-  /* First solid face along the aim. */
-  ray(x, y, ax, ay) {
-    const len = Math.hypot(ax - x, ay - y) || 1, dx = (ax - x) / len, dy = (ay - y) / len;
+  ray(x, y, a, max = 2000) {
+    const dx = Math.cos(a), dy = Math.sin(a), si = Math.sign(dx), sj = Math.sign(dy);
     let i = Math.floor(x / T), j = Math.floor(y / T);
-    const si = Math.sign(dx), sj = Math.sign(dy);
     let tx = dx ? ((i + (dx > 0)) * T - x) / dx : Infinity, ty = dy ? ((j + (dy > 0)) * T - y) / dy : Infinity;
-    for (let k = 0; k < 80; k++) {
+    for (let k = 0; k < 90; k++) {
       let t, nx = 0, ny = 0;
-      if (tx < ty) { t = tx; tx += T / Math.abs(dx); i += si; nx = -si; }
-      else { t = ty; ty += T / Math.abs(dy); j += sj; ny = -sj; }
-      if (this.solidTile(i, j)) return { x: x + dx * t, y: y + dy * t, i, j, nx, ny };
+      if (tx < ty) { t = tx; tx += T / Math.abs(dx); i += si; nx = -si; } else { t = ty; ty += T / Math.abs(dy); j += sj; ny = -sj; }
+      if (t > max) return null;
+      if (this.solid(i, j)) return { x: x + dx * t, y: y + dy * t, i, j, nx, ny, t };
     }
     return null;
   }
+  sees(a, b) { return !this.ray(a.x, a.y, Math.atan2(b.y - a.y, b.x - a.x), Math.hypot(b.x - a.x, b.y - a.y)); }
+  /* Reeds hide a dragon until it attacks or someone gets close. */
+  hidden(f, from) { return this.at(f.x, f.y) === '~' && f.shown <= 0 && Math.hypot(f.x - from.x, f.y - from.y) > 105; }
 
-  /* Where a portal of this colour would land: slid along the panel until it fits. */
-  aim(ax, ay, color) {
-    const h = this.ray(this.player.x, this.player.y - 6, ax, ay);
-    if (!h) return null;
-    const out = { hit: h, portal: null };
-    const wall = !!h.nx, at = wall ? h.j : h.i;
-    const good = k => {
-      const i = wall ? h.i : k, j = wall ? k : h.j;
-      return this.tile(i, j) === 'W' && !this.solidTile(i + h.nx, j + h.ny);
-    };
-    if (!good(at)) return out;
-    let a = at, b = at;
-    while (good(a - 1)) a--;
-    while (good(b + 1)) b++;
-    const lo = a * T + HALF, hi = (b + 1) * T - HALF;
-    if (hi < lo) return out;
-    const plane = wall ? (h.i + (h.nx > 0)) * T : (h.j + (h.ny > 0)) * T;
-    let c = Math.max(lo, Math.min(hi, wall ? h.y : h.x));
-    /* Snap to the end of the panel when close, so a portal by the floor never leaves a lip. */
-    const other = this.portals[1 - color];
-    if (wall && hi - c < T) c = hi;
-    /* A floor and ceiling pair lines up when close, so an endless fall stays endless. */
-    if (!wall && other && other.ny === -h.ny && Math.abs(other.x - c) < T && other.x >= lo && other.x <= hi) c = other.x;
-    if (other && other.nx === h.nx && other.ny === h.ny && (wall ? other.x : other.y) === plane) {
-      const oc = wall ? other.y : other.x;
-      if (Math.abs(c - oc) < 2 * HALF) {
-        const spots = [oc - 2 * HALF, oc + 2 * HALF].filter(v => v >= lo && v <= hi)
-          .sort((m, n) => Math.abs(m - c) - Math.abs(n - c));
-        if (!spots.length) return out;
-        c = spots[0];
+  /* Where a portal shot along `a` would open, slid along the wall until it fits. */
+  spot(f, a, x = f.x, y = f.y) {
+    const h = this.ray(x, y, a); if (!h) return null;
+    const wall = !!h.nx, good = k => { const i = wall ? h.i : k, j = wall ? k : h.j; return this.solid(i, j) && !this.solid(i + h.nx, j + h.ny); };
+    let lo = wall ? h.j : h.i, hi = lo; const plane = wall ? (h.i + (h.nx > 0)) * T : (h.j + (h.ny > 0)) * T;
+    while (good(lo - 1)) lo--; while (good(hi + 1)) hi++;
+    lo = lo * T + HALF; hi = (hi + 1) * T - HALF;
+    if (hi < lo) return { h, p: null };
+    let c = clamp(wall ? h.y : h.x, lo, hi);
+    const mine = f.portals[1 - f.next];
+    if (mine && mine.nx === h.nx && mine.ny === h.ny && (wall ? mine.x : mine.y) === plane) {
+      const o = wall ? mine.y : mine.x;
+      if (Math.abs(c - o) < 2 * HALF) {
+        const s = [o - 2 * HALF, o + 2 * HALF].filter(v => v >= lo && v <= hi).sort((m, n) => Math.abs(m - c) - Math.abs(n - c));
+        if (!s.length) return { h, p: null }; c = s[0];
       }
     }
-    out.portal = { x: wall ? plane : c, y: wall ? c : plane, nx: h.nx, ny: h.ny };
-    return out;
+    return { h, p: { x: wall ? plane : c, y: wall ? c : plane, nx: h.nx, ny: h.ny, owner: f.id } };
   }
-
-  /* A portal cannot be moved out from under something halfway through it. */
-  busy() {
-    return this.linked && this.bodies.some(b => b !== this.player.hold && this.portals.some(p => {
-      const a = this.local(p, b);
-      return a.d > -8 && a.d < a.hn - 0.5 && Math.abs(a.o) + a.ht <= HALF + 0.01;
-    }));
+  openPortal(bolt) {
+    const f = this.fighters[bolt.owner], s = this.spot(f, bolt.a, bolt.x0, bolt.y0), p = s?.p;
+    if (!p) return this.emit('fizzle', { x: bolt.x, y: bolt.y, owner: f.id });
+    for (const g of this.fighters) g.portals.forEach((o, i) => {        // a new portal burns out any it lands on
+      if (o && o.nx === p.nx && o.ny === p.ny && Math.hypot(o.x - p.x, o.y - p.y) < 2 * HALF - 1 && !(g === f && i !== f.next)) this.closePortal(g, i);
+    });
+    if (f.portals[f.next]) this.closePortal(f, f.next);
+    p.born = this.time; p.slot = f.next; f.portals[f.next] = p; f.next = 1 - f.next;
+    this.emit('open', { p, owner: f.id, linked: !!(f.portals[0] && f.portals[1]) });
   }
-
-  fire(ax, ay, color) {
-    const r = this.aim(ax, ay, color);
-    if (!r) return false;
-    const ok = !!r.portal && !this.busy();
-    if (ok) this.portals[color] = r.portal;
-    this.emit('shot', { color, ok, x: r.hit.x, y: r.hit.y, x0: this.player.x, y0: this.player.y - 6 });
-    return ok;
-  }
-
-  grab() {
-    const p = this.player, c = this.egg;
-    if (p.hold) {
-      const x = p.x + p.face * 24;
-      c.x = this.hits(c, x, p.y) ? p.x : x; c.y = p.y;
-      c.vx = p.ground ? 0 : p.vx; c.vy = p.vy; p.hold = null;
-      this.emit('drop');
-    } else if (c && Math.hypot(c.x - p.x, c.y - p.y) < 55) { p.hold = c; this.emit('grab'); }
-  }
-
-  touches(b, tile) {
-    for (const [x, y] of [[b.x - b.hw + 3, b.y + b.hh + 1], [b.x + b.hw - 3, b.y + b.hh + 1], [b.x, b.y]])
-      if (this.tile(Math.floor(x / T), Math.floor(y / T)) === tile) return true;
-    return false;
-  }
-
-  respawn(b) {
-    this.emit('zap', { x: b.x, y: b.y, player: b === this.player });
-    Object.assign(b, { x: b.sx, y: b.sy, vx: 0, vy: 0, warpT: 0 });
-    if (b === this.player) {
-      this.deaths++; b.jumping = false;
-      if (b.hold) { b.hold = null; Object.assign(this.egg, { x: this.egg.sx, y: this.egg.sy, vx: 0, vy: 0 }); }
+  closePortal(f, i) {
+    const p = f.portals[i], twin = f.portals[1 - i]; f.portals[i] = null; this.emit('close', { p, owner: f.id });
+    if (!twin) return;
+    const links = this.links();
+    for (const g of this.fighters) if (this.hits(g.x, g.y, g.r, links)) for (const o of [p, twin]) {   // push anyone caught halfway back out
+      const a = this.local(o, g.x, g.y);
+      if (Math.abs(a.d) < g.r + 1 && Math.abs(a.o) < HALF + 1) { g.x += o.nx * (g.r - a.d + .1); g.y += o.ny * (g.r - a.d + .1); break; }
     }
   }
 
-  /* keys: left, right, jump (held), jumpHit (pressed this step) */
-  step(keys, dt = STEP) {
-    if (this.won) return;
+  hurt(f, dmg, by, x = f.x, y = f.y) {
+    if (f.dead || f.safe > 0 || this.ending) return 0;
+    dmg = Math.max(1, Math.round(dmg)); if (dmg >= f.hp) { dmg = Math.ceil(f.hp); f.hp = 0; } else f.hp -= dmg; f.calm = 0; f.shown = Math.max(f.shown, .5);
+    const g = this.fighters[by];
+    if (g && g !== f) {
+      if (g.charge < 1 && Math.min(1, g.charge + dmg / g.kit.need) === 1) this.emit('charged', { f: g });
+      g.charge = Math.min(1, g.charge + dmg / g.kit.need);
+    }
+    this.emit('hit', { f, dmg, by, x, y });
+    if (f.hp <= 0) this.knockout(f, g);
+    return dmg;
+  }
+  knockout(f, g) {
+    f.dead = true; f.cast = f.burst = null; f.respawn = 2.5;
+    if (g && g !== f) g.kos++;
+    this.emit('ko', { f, by: g });
+    if (this.mode === 'duel') {
+      const w = this.fighters.find(o => !o.dead); w.wins++; this.ending = 1.9;
+      if (w.wins >= this.goal) { this.over = w; this.emit('over', { f: w }); }
+    } else if (g && g.kos >= this.goal) { this.over = g; this.ending = 1.9; this.emit('over', { f: g }); }
+  }
+
+  shoot(f, a, o) {
+    this.shots.push({ shot: true, owner: f.id, x: f.x + Math.cos(a) * 14, y: f.y + Math.sin(a) * 14, vx: Math.cos(a) * o.v, vy: Math.sin(a) * o.v,
+      r: Math.min(o.r, 10), size: o.r, dmg: o.dmg, kind: o.kind, life: o.range / o.v, max: o.range / o.v, bounce: o.bounce || 0, pierce: o.pierce, leech: o.leech, slow: o.slow, hit: [], age: 0 });
+  }
+  release(f) {                                       // the wind-up is over, let it go
+    const { type, a, d } = f.cast, k = f.kit; f.cast = null; f.shown = 1.2;
+    this.emit('fire', { f, what: type, a });
+    if (type === 'portal') { this.bolts.push({ owner: f.id, slot: f.next, x: f.x, y: f.y, x0: f.x, y0: f.y, a, age: 0 }); f.vx -= Math.cos(a) * 170; f.vy -= Math.sin(a) * 170; }
+    else if (type === 'atk') { f.burst = { a, i: 0, t: 0 }; f.vx -= Math.cos(a) * 60; f.vy -= Math.sin(a) * 60; }
+    else if (k.sup === 'meteor') this.shoot(f, a, { v: 520, r: 20, dmg: 700, kind: 'meteor', range: clamp(d || 400, 120, 460) });
+    else if (k.sup === 'nova') for (let i = 0; i < 16; i++) this.shoot(f, a + i * Math.PI / 8, { v: 620, r: 9, dmg: 520, kind: 'lance', range: 330, slow: 1.5, pierce: true });
+    else if (k.sup === 'strike') { f.strike = .3; f.struck = []; f.vx = Math.cos(a) * 1150; f.vy = Math.sin(a) * 1150; f.safe = Math.max(f.safe, .3); }
+    else { const h = this.ray(f.x, f.y, a), r = Math.min(clamp(d || 220, 60, 320), h ? h.t - 20 : 320);
+      this.zones.push({ kind: 'well', owner: f.id, x: f.x + Math.cos(a) * r, y: f.y + Math.sin(a) * r, r: 135, t: 1.7, max: 1.7 }); }
+  }
+
+  /* input: mx,my move; aim angle; dist to the target point; atk, portal, sup, dash as booleans */
+  control(f, c, dt) {
+    for (const k of ['dashCd', 'portalCd', 'slow', 'boost', 'safe', 'shown']) f[k] = Math.max(0, f[k] - dt);
+    f.calm += dt;
+    if (f.calm > 3 && f.hp < f.kit.hp) f.hp = Math.min(f.kit.hp, f.hp + f.kit.hp * .13 * dt);
+    if (f.ammo < 3 && (f.load += dt) >= f.kit.reload) { f.ammo++; f.load = 0; }
+    if (Number.isFinite(c.aim)) f.aim = c.aim;
+    const m = Math.hypot(c.mx, c.my), mx = m > 1 ? c.mx / m : c.mx, my = m > 1 ? c.my / m : c.my;
+    if (m > .2) f.face = Math.atan2(my, mx);
+    if (f.dashT > 0) f.dashT -= dt; else if (f.strike > 0) f.strike -= dt;
+    else {
+      const v = RUN * f.kit.speed * (f.slow > 0 ? .55 : 1) * (f.cast ? .75 : 1), k = Math.min(1, (f.boost > 0 ? 3 : 13) * dt);
+      f.vx += (mx * v - f.vx) * k; f.vy += (my * v - f.vy) * k;
+      if (c.dash && f.dashCd <= 0) {
+        const a = m > .2 ? f.face : f.aim; f.dashT = DASH_T; f.dashCd = DASH_CD; f.vx = Math.cos(a) * DASH; f.vy = Math.sin(a) * DASH; this.emit('dash', { f, a });
+      }
+    }
+    if (f.cast) { f.cast.t -= dt; if (f.cast.type !== 'portal' || f.cast.t > .05) f.cast.a = f.aim; if (f.cast.t <= 0) this.release(f); }
+    else if (!f.burst && f.strike <= 0) {
+      const go = (type, t) => { f.cast = { type, t, max: t, a: f.aim, d: c.dist }; f.calm = Math.min(f.calm, 2); this.emit('cast', { f, what: type, t }); };
+      if (c.sup && f.charge >= 1) { f.charge = 0; go('sup', .22); }
+      else if (c.portal && f.portalCd <= 0) { f.portalCd = PORTAL_CD; go('portal', .2); }
+      else if (c.atk && f.ammo > 0) { f.ammo--; go('atk', .07); }
+    }
+    if (f.burst) {
+      const o = f.kit.atk, b = f.burst; b.t -= dt;
+      while (b.i < o.n && b.t <= 0) {
+        const s = o.n > 1 ? (b.i / (o.n - 1) - .5) * o.spread : 0;
+        this.shoot(f, (o.gap ? f.aim : b.a) + s, { ...o, range: f.kit.range }); b.i++; b.t += o.gap;
+      }
+      if (b.i >= o.n) f.burst = null;
+    }
+  }
+
+  step(inputs, dt = STEP) {
+    if (this.ending > 0) { this.ending -= dt; if (this.ending <= 0) { this.ending = 0; if (!this.over) this.newRound(); else this.done = true; } }
+    if (this.done) return;
+    if (this.countdown > 0) { this.countdown -= dt; if (this.countdown <= 0) this.emit('fight', {}); return; }
     this.time += dt;
-    const p = this.player, dir = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
-    if (dir) p.face = dir;
-
-    /* Running only ever adds speed up to RUN. A fling faster than that is left alone in the air. */
-    const over = Math.abs(p.vx) > RUN, toward = v => {
-      const a = (p.ground ? 2600 : 1500) * dt;
-      p.vx += Math.max(-a, Math.min(a, v - p.vx));
-    };
-    if (p.ground) toward(dir * RUN);
-    else if (dir && !(over && Math.sign(p.vx) === dir)) toward(dir * RUN);
-    else if (!dir && !over) p.vx -= p.vx * Math.min(1, 4 * dt);
-
-    p.coyote = p.ground ? 0.09 : Math.max(0, p.coyote - dt);
-    p.buffer = keys.jumpHit ? 0.1 : Math.max(0, p.buffer - dt);
-    if (p.buffer && p.coyote) {
-      p.vy = -JUMP; p.buffer = p.coyote = 0; p.jumping = true; this.emit('jump');
+    const links = this.links();
+    this.fighters.forEach((f, i) => {
+      if (f.dead) {
+        if (this.mode === 'brawl' && !this.over && (f.respawn -= dt) <= 0) {
+          const far = [[2, 2], [23, 13], [23, 2], [2, 13]].map(s => [s, Math.min(...this.fighters.filter(g => !g.dead).map(g => Math.hypot(g.x - s[0] * T, g.y - s[1] * T)))]).sort((a, b) => b[1] - a[1]);
+          this.spawn(f, far[0][0]);
+        }
+        return;
+      }
+      this.control(f, inputs[i], dt); this.guide(f, links); this.move(f, dt, links);
+      if (this.at(f.x, f.y) === '^' && f.dashT <= 0 && f.strike <= 0) this.tick(f, 900, -1, dt);
+      if (this.inset && (f.x < this.inset || f.y < this.inset * .62 || f.x > COLS * T - this.inset || f.y > ROWS * T - this.inset * .62)) this.tick(f, 650, -1, dt);
+      if (f.strike > 0) for (const g of this.fighters) if (g !== f && !g.dead && !f.struck.includes(g.id) && Math.hypot(g.x - f.x, g.y - f.y) < 46) {
+        f.struck.push(g.id); this.hurt(g, 1250, f.id); g.vx += f.vx * .5; g.vy += f.vy * .5; g.boost = .2;
+      }
+    });
+    for (const a of this.fighters) for (const b of this.fighters) if (a.id < b.id && !a.dead && !b.dead) {   // no standing inside each other
+      const d = Math.hypot(b.x - a.x, b.y - a.y) || 1, k = 2 * R - d;
+      if (k > 0) { const x = (b.x - a.x) / d * k * 8, y = (b.y - a.y) / d * k * 8; a.vx -= x; a.vy -= y; b.vx += x; b.vy += y; }
     }
-    if (p.jumping && !keys.jump && p.vy < -200) p.vy = -200;
-    if (p.vy >= 0) p.jumping = false;
+    if (this.mode === 'duel' && this.time > 40) this.inset = Math.min(540, T + (this.time - 40) * 13);   // the ash storm closes in
 
-    for (const b of this.bodies) {
-      if (b === p.hold) continue;
-      const was = b.ground;
-      b.vy = Math.min(MAX_V, b.vy + G * dt);
-      if (b !== p && b.ground) b.vx -= b.vx * Math.min(1, 10 * dt);
-      if (b === p && !dir) this.funnel(b, dt);
-      this.move(b, dt);
-      if (b.ground && !was && b.landed > 150) this.emit('land', { x: b.x, y: b.y + b.hh, speed: b.landed });
-      b.warpT = Math.max(0, b.warpT - dt * 4);
-      if (this.touches(b, '^')) this.respawn(b);
+    for (const s of this.shots) {
+      s.age += dt; s.life -= dt; const hit = this.move(s, dt, links);
+      if (hit) {
+        if (s.bounce > 0) { s.bounce--; s.life += .12; hit === 'x' ? s.vx *= -1 : s.vy *= -1; this.emit('ping', { x: s.x, y: s.y, owner: s.owner }); }
+        else s.life = 0, s.wall = true;
+      }
+      for (const f of this.fighters) if (f.id !== s.owner && !f.dead && !s.hit.includes(f.id) && Math.hypot(f.x - s.x, f.y - s.y) < R + s.size) {
+        s.hit.push(f.id);
+        if (f.safe > 0) { if (!s.pierce) s.life = 0; continue; }
+        if (s.slow) f.slow = Math.max(f.slow, s.slow);
+        const v = Math.hypot(s.vx, s.vy) || 1; f.vx += s.vx / v * 90; f.vy += s.vy / v * 90;
+        const d = this.hurt(f, s.dmg * (s.warped ? PORTAL_DMG : 1), s.owner, s.x, s.y), g = this.fighters[s.owner];
+        if (s.warped && d) this.emit('trick', { f, by: s.owner });
+        if (s.leech && !g.dead) g.hp = Math.min(g.kit.hp, g.hp + d * s.leech);
+        if (!s.pierce) s.life = 0;
+      }
+      if (s.life <= 0) {
+        this.emit('end', { x: s.x, y: s.y, kind: s.kind, owner: s.owner });
+        if (s.kind === 'meteor') {
+          for (const f of this.fighters) if (f.id !== s.owner && !s.hit.includes(f.id) && Math.hypot(f.x - s.x, f.y - s.y) < 105) this.hurt(f, 1000, s.owner);
+          this.zones.push({ kind: 'fire', owner: s.owner, x: s.x, y: s.y, r: 88, t: 2.4, max: 2.4 });
+        }
+      }
     }
-    if (p.hold) Object.assign(this.egg, { x: p.x + p.face * 18, y: p.y + 2, vx: 0, vy: 0, warpT: 0 });
-
-    if (this.level.button) {
-      const [bx, by] = this.level.button, x = bx * T + T / 2, y = by * T;
-      const on = this.bodies.some(b => b !== p.hold && Math.abs(b.x - x) < b.hw + 18 && Math.abs(b.y + b.hh - y) < 4);
-      if (on !== this.pressed) { this.pressed = on; this.emit('button', { on }); }
-      if (on) this.doorOpen = true;
-      else if (this.doorOpen && !this.bodies.some(b => this.inDoor(b))) this.doorOpen = false;
+    this.shots = this.shots.filter(s => s.life > 0);
+    for (const b of this.bolts) {
+      b.age += dt; const h = this.ray(b.x, b.y, b.a, BOLT * dt);
+      if (h) { b.x = h.x; b.y = h.y; b.dead = true; this.openPortal(b); } else { b.x += Math.cos(b.a) * BOLT * dt; b.y += Math.sin(b.a) * BOLT * dt; }
     }
-    const [ex, ey] = this.level.exit;
-    if (Math.abs(p.x - ex * T - T / 2) < 14 && Math.abs(p.y + p.hh - ey * T) < 12) { this.won = true; this.emit('win'); }
+    this.bolts = this.bolts.filter(b => !b.dead);
+    for (const z of this.zones) {
+      z.t -= dt;
+      for (const f of this.fighters) if (f.id !== z.owner && !f.dead) {
+        const dx = z.x - f.x, dy = z.y - f.y, d = Math.hypot(dx, dy) || 1;
+        if (d > z.r) continue;
+        if (z.kind === 'well') { f.vx += dx / d * 2300 * dt; f.vy += dy / d * 2300 * dt; }
+        this.tick(f, z.kind === 'well' ? 760 : 520, z.owner, dt);
+      }
+    }
+    this.zones = this.zones.filter(z => z.t > 0);
   }
-
-  inDoor(b) {
-    for (const x of [b.x - b.hw, b.x + b.hw]) for (const y of [b.y - b.hh + 1, b.y, b.y + b.hh - 1])
-      if (this.tile(Math.floor(x / T), Math.floor(y / T)) === 'D') return true;
-    return false;
-  }
-
-  /* With no key held, a falling player drifts gently toward the middle of a floor portal below. */
-  funnel(b, dt) {
-    if (!this.linked || b.vy < 150) return;
-    for (const p of this.portals) {
-      const a = this.local(p, b);
-      if (p.ny < 0 && a.d > 0 && a.d < 300 && Math.abs(a.o) < HALF + 14 && Math.abs(b.vx) < RUN + 1)
-        b.vx += (-a.o * 6 - b.vx) * Math.min(1, 12 * dt);
+  /* Heading into a portal a little off-centre slides you to the opening instead of bumping the wall. */
+  guide(f, links) {
+    for (const [p] of links) {
+      const a = this.local(p, f.x, f.y), into = -(f.vx * p.nx + f.vy * p.ny), [tx, ty] = tangent(p);
+      if (a.d < -9 || a.d > 44 || Math.abs(a.o) > HALF + 14 || Math.abs(a.o) < HALF - R - 4 || into < 0) continue;
+      const m = -Math.sign(a.o) * 170, along = f.vx * tx + f.vy * ty;
+      if (into > Math.abs(along) * .6 || a.d < R + 2) { f.vx += (m - along) * tx; f.vy += (m - along) * ty; }
+      return;
     }
   }
+  /* damage over time, dealt in chunks so the numbers are readable */
+  tick(f, rate, by, dt) { f.burn = (f.burn || 0) + dt; if (f.burn >= .2) { this.hurt(f, rate * f.burn, by); f.burn = 0; } }
 }
 
-const api = { Game, LEVELS, T, COLS, ROWS, STEP, HALF, MAX_V, tangent, portalMatrix };
+const api = { Game, DRAGONS, MAPS, T, COLS, ROWS, STEP, HALF, R, DASH_CD, PORTAL_CD, tangent, portalMatrix, mapPoint, clamp, turn };
 if (typeof module !== 'undefined') module.exports = api; else root.SJ = api;
 })(globalThis);

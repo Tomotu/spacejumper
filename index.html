@@ -4,33 +4,40 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SpaceJumper</title>
-<meta name="claude:search" content="A 2D portal puzzle platformer. You play a baby dragon who breathes blue and orange portals, keeps its speed through them, carries dragon eggs and crosses lava to reach its mother. Six one-screen levels in ruined stone halls at dusk, in the spirit of the Portal games.">
+<meta name="claude:search" content="A top-down dragon arena brawler in the spirit of Brawl Stars, with Portal-style portals. Pick one of four armoured dragons, fight a CPU or a friend on the same screen, tear portals into the walls and shoot through them. Duels and four-dragon brawls, dark obsidian arenas.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&display=swap">
 <link rel="stylesheet" href="src/style.css">
 </head>
 <body>
-<header>
+<div id="stage"><canvas id="game" aria-label="Arena"></canvas></div>
+
+<section id="menu">
   <h1>SpaceJumper</h1>
-  <nav id="levels" aria-label="Levels"></nav>
-  <div class="tools">
-    <button id="restart">Restart</button>
-    <button id="mute" aria-pressed="false">Sound on</button>
+  <div id="picks"></div>
+  <div id="rows">
+    <div class="seg" id="mode" role="group" aria-label="Mode"><button data-v="duel">Duel</button><button data-v="brawl">Four-way brawl</button></div>
+    <div class="seg" id="foe" role="group" aria-label="Opponent"><button data-v="cpu">Vs CPU</button><button data-v="p2">2 players, one screen</button></div>
+    <div class="seg" id="level" role="group" aria-label="CPU skill"><button data-v="0">Easy</button><button data-v="1">Fierce</button><button data-v="2">Savage</button></div>
+    <button id="go">Fight</button>
   </div>
-</header>
-<main>
-  <div id="stage"><canvas id="game" aria-label="Game"></canvas>
-    <div id="card" hidden><h2 id="cardTitle"></h2><p id="cardText"></p><button id="next"></button></div>
+  <div id="help">
+    <p><b>Player 1</b> <kbd>WASD</kbd> move, mouse aims, <kbd>Left click</kbd> attack, <kbd>Right click</kbd> portal, <kbd>E</kbd> super, <kbd>Space</kbd> dash</p>
+    <p id="p2help"><b>Player 2</b> <kbd>Arrows</kbd> move, <kbd>Enter</kbd> attack, <kbd>/</kbd> portal, <kbd>.</kbd> super, <kbd>Right Shift</kbd> dash. Aims by itself. Or plug in a gamepad.</p>
+    <p>Open two portals on any walls. Dragons and shots go through, and shots that do hit 35% harder.</p>
   </div>
-</main>
-<footer>
-  <p id="hint"></p>
-  <p id="keys"><b>A D</b> move <b>Space</b> jump <b>Left click</b> blue <b>Right click</b> orange <b>E</b> egg <b>R</b> restart</p>
-</footer>
-<div id="touch">
-  <button data-k="left" aria-label="Left">&#9664;</button><button data-k="right" aria-label="Right">&#9654;</button>
-  <button id="color" aria-label="Portal colour">Blue</button><button id="egg">Egg</button>
-  <button data-k="jump">Jump</button>
+</section>
+
+<div id="top" hidden><button id="quit">Menu</button><button id="mute" aria-pressed="false">Sound on</button></div>
+<div id="card" hidden><h2 id="cardTitle"></h2><p id="cardText"></p><button id="again">Rematch</button><button id="back">Change dragons</button></div>
+<div id="touch" hidden>
+  <div class="pad" data-pad="move"><i></i><span>Move</span></div>
+  <div class="pad small" data-pad="dash"><i></i><span>Dash</span></div>
+  <div class="pad small" data-pad="sup"><i></i><span>Super</span></div>
+  <div class="pad small" data-pad="portal"><i></i><span>Portal</span></div>
+  <div class="pad" data-pad="atk"><i></i><span>Attack</span></div>
 </div>
 <script src="src/core.js"></script>
+<script src="src/ai.js"></script>
 <script src="src/art.js"></script>
 <script src="src/main.js"></script>
 </body>
