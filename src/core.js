@@ -178,7 +178,7 @@ class Game {
   }
 
   hurt(f, dmg, by, x = f.x, y = f.y) {
-    if (f.dead || f.safe > 0 || this.ending) return 0;
+    if (f.dead || f.safe > 0 || this.ending || this.predict) return 0;   // an online guest never decides damage
     dmg = Math.max(1, Math.round(dmg)); if (dmg >= f.hp) { dmg = Math.ceil(f.hp); f.hp = 0; } else f.hp -= dmg; f.calm = 0; f.shown = Math.max(f.shown, .5);
     const g = this.fighters[by];
     if (g && g !== f) {
@@ -200,7 +200,7 @@ class Game {
   }
 
   shoot(f, a, o) {
-    this.shots.push({ shot: true, owner: f.id, x: f.x + Math.cos(a) * 14, y: f.y + Math.sin(a) * 14, vx: Math.cos(a) * o.v, vy: Math.sin(a) * o.v,
+    this.shots.push({ shot: true, sid: this.sid = (this.sid || 0) + 1, owner: f.id, x: f.x + Math.cos(a) * 14, y: f.y + Math.sin(a) * 14, vx: Math.cos(a) * o.v, vy: Math.sin(a) * o.v,
       r: Math.min(o.r, 10), size: o.r, dmg: o.dmg, kind: o.kind, life: o.range / o.v, max: o.range / o.v, bounce: o.bounce || 0, pierce: o.pierce, leech: o.leech, slow: o.slow, hit: [], age: 0 });
   }
   release(f) {                                       // the wind-up is over, let it go

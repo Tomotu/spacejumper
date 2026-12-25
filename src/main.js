@@ -11,15 +11,19 @@ let pick = { a: 0, b: 1, mode: 'duel', foe: 'cpu', level: '1' };
 try { const s = JSON.parse(localStorage.getItem('spacejumper-arena')); if (s && DRAGONS[s.a] && DRAGONS[s.b]) pick = { ...pick, ...s }; } catch {}
 const remember = () => { try { localStorage.setItem('spacejumper-arena', JSON.stringify(pick)); } catch {} };
 
-let game, brains, views, fx = [], marks = [], clock = 0, scale = 1, shake = 0, freeze = 0, slow = 0, playing = false, banner = null, mapIndex = 0;
-const twoUp = () => pick.foe === 'p2';
+let game, brains, views, fx = [], marks = [], clock = 0, scale = 1, shake = 0, freeze = 0, slow = 0, playing = false, banner = null, mapIndex = 0, me = 0, net = null;
+const twoUp = () => !net && pick.foe === 'p2';
 
 function newMatch(demo) {
+  me = 0;
   const others = [0, 1, 2, 3].filter(i => i !== pick.a && i !== pick.b), foeB = pick.b;
   const list = demo ? [0, 1, 2, 3] : pick.mode === 'duel' ? [pick.a, foeB] : [pick.a, foeB, ...others].slice(0, 4);
   game = new Game({ dragons: list, mode: demo ? 'brawl' : pick.mode, map: mapIndex = (mapIndex + 1) % MAPS.length });
   brains = game.fighters.map((f, i) => !demo && (i === 0 || (i === 1 && pick.foe === 'p2')) ? null : new Brain(i, demo ? 1 : +pick.level));
-  views = game.fighters.map(() => ({ chain: [], flap: Math.random() * 6, fold: 0, body: 0, head: 0, jaw: 0, kick: 0, flash: 0, shownHp: 1, warpT: 0, trail: [] }));
+  dress();
+}
+function dress() {
+  views = game.fighters.map(() => ({ chain: [], flap: Math.random() * 6, fold: 0, body: 0, head: 0, jaw: 0, kick: 0, flash: 0, shownHp: 1, warpT: 0, trail: [], ox: 0, oy: 0 }));
   fx = []; marks = []; banner = null; slow = freeze = 0; paint();
 }
 function resize() {
@@ -77,7 +81,7 @@ const on = {
     wave(p.x, p.y, c, 120, 2.6, 12); wave(p.x, p.y, '#ffffff', 60, 4, 5); glowPop(p.x, p.y, c, 160); burst(p.x, p.y, c, 34, 420, { a, w: 2.6, r: 4 }); burst(p.x, p.y, '#6c707a', 14, 260, { a, w: 2.4, r: 6, shard: true });
     for (let i = 0; i < 7; i++) { const b = a + (Math.random() - .5) * 2.8, r = 50 + Math.random() * 60; fx.push({ k: 'zap', x: p.x, y: p.y, x1: p.x + Math.cos(b) * r, y1: p.y + Math.sin(b) * r, col: c, w: 3, life: 1, rate: 4 }); }
     tone(70, 240, .35, 'sawtooth', .13); hiss(300, 1800, .3, .22);
-    if (linked) { const q = game.fighters[owner].portals.find(o => o !== p); fx.push({ k: 'zap', x: p.x, y: p.y, x1: q.x, y1: q.y, col: c, w: 4, life: 1, rate: 3.2 }); wave(q.x, q.y, c, 80); tone(330, 990, .3, 'triangle', .1, .08); }
+    if (linked) { const q = game.fighters[owner].portals.find(o => o && (o.x !== p.x || o.y !== p.y)); if (!q) return; fx.push({ k: 'zap', x: p.x, y: p.y, x1: q.x, y1: q.y, col: c, w: 4, life: 1, rate: 3.2 }); wave(q.x, q.y, c, 80); tone(330, 990, .3, 'triangle', .1, .08); }
   },
   close: ({ p, owner }) => { fx.push({ k: 'shut', p, id: game.fighters[owner].kit.id, life: 1, rate: 4 }); burst(p.x, p.y, hot(owner), 10, 120); },
   fizzle: ({ x, y, owner }) => { burst(x, y, '#8a8d95', 14, 160); burst(x, y, hot(owner), 8, 120); hiss(1200, 200, .2, .12); },
@@ -88,19 +92,19 @@ const on = {
   },
   trick: ({ f }) => say(f.x, f.y - 60, 'Portal shot', '#ffffff', 24),
   hit: ({ f, dmg, by, x, y }) => {
-    const v = views[f.id]; v.flash = 1; const c = by >= 0 ? hot(by) : '#ff4a1c'; burst(x, y, c, 9, 240); burst(x, y, '#ffffff', 3, 200, { r: 2 }); say(f.x, f.y - 36, dmg, by === 0 && playing ? '#ffffff' : '#ff9c86', 16 + Math.min(16, dmg / 70));
+    const v = views[f.id]; v.flash = 1; const c = by >= 0 ? hot(by) : '#ff4a1c'; burst(x, y, c, 9, 240); burst(x, y, '#ffffff', 3, 200, { r: 2 }); say(f.x, f.y - 36, dmg, by === me && playing ? '#ffffff' : '#ff9c86', 16 + Math.min(16, dmg / 70));
     if (dmg > 450) { freeze = Math.max(freeze, .045); jolt(6); } tone(180, 60, .12, 'square', .07); hiss(700, 200, .09, .16);
   },
   end: ({ x, y, kind, owner }) => { const c = hot(owner); if (kind === 'meteor') { jolt(15); glowPop(x, y, c, 260); wave(x, y, c, 150, 2, 16); wave(x, y, '#fff', 100, 3, 6); burst(x, y, c, 60, 520, { r: 6 }); burst(x, y, '#1c0b08', 18, 400, { r: 8, shard: true }); marks.push([x, y, 60]); hiss(700, 50, .8, .5); tone(90, 28, .7, 'sine', .3); } else burst(x, y, c, 5, 130); },
   ping: ({ x, y, owner }) => { burst(x, y, hot(owner), 6, 200); wave(x, y, hot(owner), 22, 5, 3); tone(1300, 700, .05, 'square', .03); },
   dash: ({ f, a }) => { burst(f.x, f.y, '#8a8d95', 14, 200, { a: a + Math.PI, w: 1.2, r: 5 }); wave(f.x, f.y, hot(f.id), 46, 4, 4); hiss(500, 1800, .16, .2); },
-  charged: ({ f }) => { wave(f.x, f.y, hot(f.id), 70, 2.4); if (f.id === 0) tone(330, 660, .25, 'triangle', .1); },
+  charged: ({ f }) => { wave(f.x, f.y, hot(f.id), 70, 2.4); if (f.id === me) tone(330, 660, .25, 'triangle', .1); },
   ko: ({ f, by }) => {
     const c = hot(f.id); freeze = .12; slow = game.mode === 'duel' ? 1.1 : .35; jolt(16); glowPop(f.x, f.y, c, 260); wave(f.x, f.y, c, 190, 1.7, 16); wave(f.x, f.y, '#fff', 110, 2.6, 6); marks.push([f.x, f.y, 44]);
     burst(f.x, f.y, c, 60, 480, { r: 5 }); burst(f.x, f.y, SKIN[f.kit.id].scale, 26, 340, { r: 9, shard: true }); burst(f.x, f.y, SKIN[f.kit.id].bone, 16, 380, { r: 6, shard: true });
     banner = { text: 'Knockout', t: 1.1, max: 1.1, col: by ? hot(by.id) : '#fff' }; tone(140, 25, 1, 'sawtooth', .25); hiss(900, 60, .9, .4);
   },
-  over: ({ f }) => { if (!playing) return; const g = game; setTimeout(() => { if (g !== game || !playing) return; const mine = f.id === 0, p2 = pick.foe === 'p2';
+  over: ({ f }) => { if (!playing) return; const g = game; setTimeout(() => { if (g !== game || !playing) return; const mine = f.id === me, p2 = twoUp();
     $('cardTitle').textContent = p2 && f.id < 2 ? `Player ${f.id + 1} wins` : mine ? 'Victory' : 'Defeated'; $('cardTitle').style.color = hot(f.id);
     $('cardText').textContent = g.mode === 'duel' ? `${f.kit.name} takes it ${f.wins} to ${g.fighters.find(o => o !== f).wins}.` : `${f.kit.name} reached ${f.kos} knockouts first.`; $('card').hidden = false; $('again').focus(); }, 1700); },
 };
@@ -135,7 +139,7 @@ function target(f) {
 }
 function human(i) {
   const f = game.fighters[i], c = { mx: 0, my: 0, aim: NaN, dist: 260 }, k = n => keys[n] ? 1 : 0, hit = n => once[n] || keys[n];
-  if (i === 0) {
+  if (i === me) {
     c.mx = k('KeyD') - k('KeyA'); c.my = k('KeyS') - k('KeyW');
     if (coarse) {
       const m = pads.move; c.mx = m.x; c.my = m.y; const auto = target(f);
@@ -175,7 +179,7 @@ function animate(dt) {
 }
 
 /* ---- drawing ---- */
-const seenBy = f => !playing || twoUp() || f.id === 0 || !game.hidden(f, game.fighters[0]);
+const seenBy = f => !playing || twoUp() || f.id === me || !game.hidden(f, game.fighters[me]);
 function figure(c, f, shadow) {
   const v = views[f.id], id = f.kit.id;
   const pose = { ...v, x: f.x, y: f.y, t: clock, power: f.charge >= 1 ? 1 : f.charge * .4, charge: v.charge || 0, alpha: c.globalAlpha };
@@ -203,12 +207,12 @@ function beyond(c, p, q) {
   c.transform(...portalMatrix(q, p)); c.globalAlpha = .9; c.drawImage(snapC, 0, 0, W, H); c.restore();
 }
 function bars(c, f) {
-  if (f.dead || !seenBy(f)) return; const v = views[f.id], k = SKIN[f.kit.id], x = f.x - 30, y = f.y - 60, me = !playing ? false : f.id === 0, col = !playing ? k.hot : me ? '#58e07a' : f.id === 1 && pick.foe === 'p2' ? '#ffb020' : '#ff4433';
+  if (f.dead || !seenBy(f)) return; const v = views[f.id], k = SKIN[f.kit.id], x = f.x - 30, y = f.y - 60, mine = playing && f.id === me, col = !playing ? k.hot : mine ? '#58e07a' : f.id === 1 && twoUp() ? '#ffb020' : '#ff4433';
   c.fillStyle = '#000c'; c.fillRect(x - 2, y - 2, 64, 11); c.fillStyle = '#fff'; c.fillRect(x, y, 60 * v.shownHp, 7); c.fillStyle = col; c.fillRect(x, y, 60 * f.hp / f.kit.hp, 7);
   if (!playing) return;
   if (!brains[f.id]) { for (let i = 0; i < 3; i++) { c.fillStyle = '#000c'; c.fillRect(x + i * 20.5, y + 10, 19, 5); c.fillStyle = k.hot; c.fillRect(x + i * 20.5 + 1, y + 11, 17 * (i < f.ammo ? 1 : i === f.ammo ? f.load / f.kit.reload : 0), 3); }
     if (f.charge >= 1) { ring(c, f.x, f.y, 44 + Math.sin(clock * 7) * 3, k.hot, 2.5); } }
-  c.font = '700 13px "Segoe UI",Roboto,sans-serif'; c.textAlign = 'center'; c.fillStyle = '#fff'; c.strokeStyle = '#000'; c.lineWidth = 3; const n = me ? (pick.foe === 'p2' ? 'P1' : 'You') : f.id === 1 && pick.foe === 'p2' ? 'P2' : f.kit.name; c.strokeText(n, f.x, y - 6); c.fillText(n, f.x, y - 6);
+  c.font = '700 13px "Segoe UI",Roboto,sans-serif'; c.textAlign = 'center'; c.fillStyle = '#fff'; c.strokeStyle = '#000'; c.lineWidth = 3; const n = mine ? (twoUp() ? 'P1' : 'You') : f.id === 1 && twoUp() ? 'P2' : f.kit.name; c.strokeText(n, f.x, y - 6); c.fillText(n, f.x, y - 6);
 }
 const FONT = 'Anton,Impact,Haettenschweiler,"Arial Narrow Bold",sans-serif';
 function label(c, text, x, y, size, col, align = 'center') { c.font = `${size}px ${FONT}`; c.textAlign = align; c.lineJoin = 'round'; c.strokeStyle = '#0b0c0e'; c.lineWidth = size * .2; c.strokeText(text, x, y); c.fillStyle = col; c.fillText(text, x, y); }
@@ -218,12 +222,12 @@ function hud(c) {
   else fs.forEach((f, i) => { const x = W / 2 + (i - (fs.length - 1) / 2) * 150; label(c, `${f.kit.name} ${f.kos}/${game.goal}`, x, 32, 22, hot(i)); });
   if (game.mode === 'duel') label(c, Math.max(0, Math.ceil(40 - game.time)) || 'Storm', W / 2, 33, 24, '#fff');
   if (coarse) return;
-  fs.forEach((f, i) => { if (brains[i]) return; const left = i === 0, k = SKIN[f.kit.id];
+  fs.forEach((f, i) => { if (brains[i]) return; const left = i === me, k = SKIN[f.kit.id];
     [['Portal', 1 - f.portalCd / PORTAL_CD], ['Dash', 1 - f.dashCd / DASH_CD], [f.kit.supName, f.charge]].forEach(([n, q], j) => { const w = 122, x = left ? 14 + j * 130 : W - 14 - 122 - (2 - j) * 130, y = H - 34, full = q >= 1;
       c.fillStyle = '#0b0c0ee0'; c.fillRect(x, y, w, 25); c.fillStyle = full ? k.hot : k.edge; c.fillRect(x + 2, y + 2, (w - 4) * clamp(q, 0, 1), 21); c.font = `17px ${FONT}`; c.textAlign = 'center'; c.fillStyle = full ? '#0b0c0e' : '#fff'; c.fillText(n, x + w / 2, y + 19); }); });
 }
 function aimGuide(c) {
-  const f = game.fighters[0]; if (!playing || f.dead || brains[0] || game.countdown > 0) return;
+  const f = game.fighters[me]; if (!playing || f.dead || brains[me] || game.countdown > 0) return;
   if (coarse && !['atk', 'sup', 'portal'].some(n => pads[n].on && Math.hypot(pads[n].x, pads[n].y) > .3)) return;
   const k = SKIN[f.kit.id], h = game.ray(f.x, f.y, f.aim), r = Math.min(f.kit.range, h ? h.t : 999); c.save();
   const sp = Math.max(.05, f.kit.atk.spread / 2); c.globalAlpha = .1; c.fillStyle = k.hot; c.beginPath(); c.moveTo(f.x, f.y); c.arc(f.x, f.y, r, f.aim - sp, f.aim + sp); c.fill();
@@ -245,7 +249,7 @@ function draw() {
   for (const s of game.shots) { const k = SKIN[game.fighters[s.owner].kit.id]; if (s.trail) { c.save(); c.globalCompositeOperation = 'lighter'; c.lineCap = 'round'; s.trail.forEach((p, i) => { if (i) { c.globalAlpha = i / s.trail.length * .5; line(c, [s.trail[i - 1], p], k.hot, s.size * 1.3 * i / s.trail.length); } }); c.restore(); } Art.shot(c, s, game.fighters[s.owner].kit.id, clock); }
   if (links.length) { snapX.setTransform(1, 0, 0, 1, 0, 0); snapX.drawImage(cv, 0, 0); }
   for (const [p, q] of links) beyond(c, p, q);
-  for (const f of game.fighters) f.portals.forEach(p => p && Art.portal(c, p, f.kit.id, clock - (p.seen ?? clock), f.portals[0] && f.portals[1], clock));
+  for (const f of game.fighters) f.portals.forEach(p => p && Art.portal(c, p, f.kit.id, clock - (p.seen ??= clock), f.portals[0] && f.portals[1], clock));
   for (const f of game.fighters) if (links.some(([p]) => { const a = game.local(p, f.x, f.y); return a.d < 95 && a.d > -9 && Math.abs(a.o) < HALF; })) drawFighter(c, f, links);
   for (const b of game.bolts) Art.portalBolt(c, b, game.fighters[b.owner].kit.id, clock);
   if (game.inset > 0) { const i = game.inset, j = i * .62; c.save(); c.beginPath(); c.rect(0, 0, W, H); c.rect(i, j, W - 2 * i, H - 2 * j); c.fillStyle = '#5a1008a8'; c.fill('evenodd'); c.setLineDash([16, 10]); c.lineDashOffset = -clock * 60; c.strokeStyle = '#ff4a1c'; c.lineWidth = 4; c.strokeRect(i, j, W - 2 * i, H - 2 * j); c.restore(); }
@@ -267,40 +271,99 @@ const coarse = matchMedia('(pointer: coarse)').matches; let choosing = 'a';
 $('picks').innerHTML = DRAGONS.map((d, i) => `<button class="pick" data-i="${i}" style="--hot:${SKIN[d.id].hot}"><canvas width="500" height="400"></canvas><strong>${d.name}</strong><em>${d.role}</em><span>${d.text}</span></button>`).join('');
 const faces = [...document.querySelectorAll('.pick canvas')].map(c => c.getContext('2d'));
 function refresh() {
-  if (coarse) pick.foe = 'cpu';
-  document.querySelectorAll('.pick').forEach((el, i) => { el.querySelectorAll('u').forEach(u => u.remove()); const tag = (t, k) => { const u = document.createElement('u'); u.className = k; u.textContent = t; el.append(u); }; const two = pick.foe === 'p2'; if (pick.a === i) tag(two ? 'Player 1' : 'You', 'a'); if (pick.b === i) tag(two ? 'Player 2' : 'Rival', 'b'); });
+  if (coarse && pick.foe === 'p2') pick.foe = 'cpu'; if (pick.foe === 'net') pick.mode = 'duel';
+  document.querySelectorAll('.pick').forEach((el, i) => { el.querySelectorAll('u').forEach(u => u.remove()); const tag = (t, k) => { const u = document.createElement('u'); u.className = k; u.textContent = t; el.append(u); }; const two = pick.foe === 'p2', online = pick.foe === 'net'; if (pick.a === i) tag(two ? 'Player 1' : 'You', 'a'); if (!online && pick.b === i) tag(two ? 'Player 2' : 'Rival', 'b'); });
   for (const n of ['mode', 'foe', 'level']) for (const b of $(n).children) b.setAttribute('aria-pressed', b.dataset.v === pick[n]);
-  $('level').hidden = pick.mode === 'duel' && pick.foe === 'p2'; $('p2help').hidden = pick.foe !== 'p2'; remember();
+  $('level').hidden = pick.foe === 'net' || (pick.mode === 'duel' && pick.foe === 'p2'); $('mode').hidden = pick.foe === 'net'; $('nethelp').hidden = pick.foe !== 'net'; $('go').textContent = pick.foe === 'net' ? 'Find a rival' : 'Fight'; $('p2help').hidden = pick.foe !== 'p2'; remember();
 }
 /* first click sets your dragon, the next sets the rival, and so on */
-$('picks').onclick = e => { const b = e.target.closest('.pick'); if (!b) return; pick[choosing] = +b.dataset.i; choosing = choosing === 'a' ? 'b' : 'a'; refresh(); };
+$('picks').onclick = e => { const b = e.target.closest('.pick'); if (!b) return; if (pick.foe === 'net') pick.a = +b.dataset.i; else pick[choosing] = +b.dataset.i; choosing = pick.foe === 'net' ? 'a' : choosing === 'a' ? 'b' : 'a'; refresh(); };
 for (const n of ['mode', 'foe', 'level']) $(n).onclick = e => { if (e.target.dataset.v) { pick[n] = e.target.dataset.v; refresh(); } };
 function portraits() {
-  faces.forEach((c, i) => { const id = DRAGONS[i].id, k = SKIN[id], on = pick.a === i || pick.b === i, t = clock + i; c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, 500, 400); c.translate(250, 215); c.scale(3.1, 3.1); glow(c, 0, 0, 78, k.hot, .35);
+  faces.forEach((c, i) => { const id = DRAGONS[i].id, k = SKIN[id], on = pick.a === i || (pick.b === i && pick.foe !== 'net'), t = clock + i; c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, 500, 400); c.translate(250, 215); c.scale(3.1, 3.1); glow(c, 0, 0, 78, k.hot, .35);
     const a = -Math.PI / 2 + Math.sin(t * .8) * .12, ch = []; let x = -Math.cos(a) * 20, y = -Math.sin(a) * 20, d = a + Math.PI; for (let n = 0; n < 9; n++) { ch.push([x, y]); d += Math.sin(t * 2.2 - n * .6) * .28; x += Math.cos(d) * 6; y += Math.sin(d) * 6; }
     c.globalAlpha = 1; Art.dragon(c, id, { x: 0, y: 0, body: a, head: a + Math.sin(t * 1.3) * .45, flap: t * 3, fold: 0, chain: ch, jaw: on ? .5 + .5 * Math.sin(t * 3) : 0, charge: on ? .3 : 0, kick: 0, flash: 0, power: on ? 1 : .3, t }); });
 }
-function menu() { playing = false; $('menu').hidden = false; $('top').hidden = $('card').hidden = true; $('touch').hidden = true; newMatch(true); game.countdown = 0; refresh(); }
-function begin() { wake(); playing = true; document.activeElement?.blur(); $('menu').hidden = $('card').hidden = true; $('top').hidden = false; $('touch').hidden = !coarse; for (const k in once) delete once[k]; newMatch(false); }
+function menu() { hangUp(); playing = false; $('menu').hidden = false; $('top').hidden = $('card').hidden = true; $('touch').hidden = true; newMatch(true); game.countdown = 0; refresh(); }
+function begin() { wake(); if (net) return rematch(); if (pick.foe === 'net') return seek(); newMatch(false); enter(); }
+function enter() { playing = true; document.activeElement?.blur(); $('menu').hidden = $('card').hidden = true; $('top').hidden = false; $('touch').hidden = !coarse; for (const k in once) delete once[k]; }
 $('go').onclick = $('again').onclick = begin; $('back').onclick = $('quit').onclick = menu;
 $('mute').onclick = e => { const b = e.currentTarget, m = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', m); b.textContent = m ? 'Sound off' : 'Sound on'; b.blur(); };
+
+/* ---- online duels ---- */
+let room = null, lobby = null;
+const status = (t, busy) => { $('netTitle').textContent = busy ? 'Looking for a rival' : 'Online'; $('netText').textContent = t; $('net').hidden = false; };
+async function seek() {
+  const my = lobby = { vs: null, dead: false }; status('Connecting…', true);
+  try { room ||= await Promise.race([window.claude?.use ? window.claude.use('room') : null, new Promise(r => setTimeout(() => r(null), 12000))]); } catch { room = null; }
+  if (my.dead) return;
+  if (!room) return status('This copy cannot connect. Online duels work on the claude.ai page, for people who are signed in and can open it.');
+  const say = p => room.presence(p).catch(() => {}); my.say = say;
+  const look = () => {
+    if (my.dead) return; const all = room.peers(), self = all.find(p => p.sameTab); if (!self) return;
+    const others = all.filter(p => !p.sameTab && p.kind !== 'agent').length;
+    $('netText').textContent = others ? `${others} other ${others === 1 ? 'window has' : 'windows have'} the game open. Waiting for someone to press Find a rival.` : 'Nobody else has the game open yet. Send a friend the link and leave this open.';
+    const r = Net.pair(self.peer, my.vs, all); if (r.vs !== my.vs) { my.vs = r.vs; say({ vs: r.vs }); }
+    if (r.go) { my.dead = true; my.off(); clearInterval(my.poll); connect(self.peer, r.them); }
+  };
+  say({ w: 1, d: pick.a, vs: null }); my.off = room.onPeers(look, () => { if (!my.dead) status('The connection was closed. Reload the page to try again.'); }); my.poll = setInterval(look, 700);
+}
+function stopSeeking() { if (!lobby) return; lobby.dead = true; lobby.off?.(); clearInterval(lobby.poll); lobby.say?.({ w: null, vs: null, d: null }); lobby = null; $('net').hidden = true; }
+async function connect(mine, them) {
+  const seekSay = lobby.say, my = lobby; status('Rival found. Entering the arena…', true); let ch;
+  try { ch = await room.join(Net.roomName(mine, them.peer)); } catch { seekSay({ w: null, vs: null }); return status('Could not open the arena. Close this and try again.'); }
+  setTimeout(() => seekSay({ w: null, vs: null, d: null }), 1500);       // stay visible long enough for the other side to agree
+  if (lobby !== my) return ch.leave().catch(() => {});
+  lobby = null; $('net').hidden = true; const d = DRAGONS[them.presence.d] ? them.presence.d : 0;
+  net = { ch, peer: them.peer, host: mine < them.peer, list: mine < them.peer ? [pick.a, d] : [d, pick.a], match: 0, ready: 0, theirs: 0, heard: performance.now(), sent: 0, key: Net.hash([mine, them.peer].sort().join()) };
+  net.off = ch.onPeers(({ peers }) => { const p = peers.find(q => q.peer === net?.peer); if (p) hear(p.presence); });
+  startOnline();
+}
+function startOnline() {
+  me = net.host ? 0 : 1; brains = [null, null]; game = new Game({ dragons: net.list, mode: 'duel', map: (net.key + net.match) % MAPS.length }); dress();
+  net.side = net.host ? new Net.Host(game) : new Net.Guest(game); if (!net.host) game.events = []; enter(); $('again').textContent = 'Rematch'; $('again').disabled = false;
+}
+function rematch() { net.ready = net.match + 1; $('again').textContent = 'Waiting for rival'; $('again').disabled = true; agree(); }
+function agree() { if (net.ready > net.match && net.theirs > net.match) { net.match++; startOnline(); } }
+function hear(p) {
+  net.heard = performance.now(); if (Number.isFinite(p.r) && p.r !== net.theirs) { net.theirs = p.r; agree(); }
+  const s = p.s; if (!s || s.n !== net.match) return; if (net.host) return net.side.receive(s);
+  const before = game.fighters.map((f, i) => [f.x + views[i].ox, f.y + views[i].oy, f.warps]);
+  let ev; try { ev = net.side.receive(s); } catch { return; }           // a broken message is skipped like a lost one
+  game.fighters.forEach((f, i) => { const [x, y, w] = before[i], d = Math.hypot(x - f.x, y - f.y); Object.assign(views[i], d < 110 && w === f.warps ? { ox: x - f.x, oy: y - f.y } : { ox: 0, oy: 0 }); });
+  for (const e of ev) if (!Net.Guest.own(e)) on[e.type]?.(e);
+}
+function netFrame() {
+  let used = false; const c = human(me), now = performance.now();
+  while (acc >= STEP) { net.side.step(c); acc -= STEP; used = true; }
+  if (net.host) net.side.note(game.events); else game.events = game.events.filter(e => Net.Guest.own(e));
+  if (now - net.sent > 32) { net.sent = now; net.ch.presence({ r: net.ready, s: { n: net.match, ...(net.host ? net.side.state() : net.side.packet()) } }).catch(() => {}); }
+  const quiet = now - net.heard; if (quiet > 9000) { lost(); return used; } $('lag').hidden = quiet < 1200;
+  return used;
+}
+function lost() { hangUp(); playing = false; newMatch(true); game.countdown = 0; $('top').hidden = $('touch').hidden = $('card').hidden = true; $('menu').hidden = false; refresh(); status('Your rival left the arena.'); }
+function hangUp() { stopSeeking(); if (net) { net.off?.(); net.ch.leave().catch(() => {}); net = null; } $('lag').hidden = true; $('again').disabled = false; $('again').textContent = 'Rematch'; }
+$('netStop').onclick = () => { stopSeeking(); $('net').hidden = true; };
 
 /* ---- loop: fixed steps, so speed never depends on the screen ---- */
 let last = performance.now(), acc = 0;
 function frame(now) {
   const real = Math.min(.05, (now - last) / 1000); last = now; clock += real;
-  freeze -= real; slow -= real; let dt = freeze > 0 ? 0 : slow > 0 ? real * .3 : real;
+  freeze -= real; slow -= real; let dt = net ? real : freeze > 0 ? 0 : slow > 0 ? real * .3 : real;   // both sides must keep the same clock online
   acc += dt; let used = false;
-  if (acc >= STEP) { const people = brains.map((b, i) => b ? null : human(i)); while (acc >= STEP) { game.step(brains.map((b, i) => b ? b.think(game, STEP) : people[i])); acc -= STEP; used = true; if (people.some(Boolean)) people.forEach(p => p && (p.dash = p.sup = false)); } }
+  if (net) { used = netFrame(); } else if (acc >= STEP) { const people = brains.map((b, i) => b ? null : human(i)); while (acc >= STEP) { game.step(brains.map((b, i) => b ? b.think(game, STEP) : people[i])); acc -= STEP; used = true; if (people.some(Boolean)) people.forEach(p => p && (p.dash = p.sup = false)); } }
   if (used) for (const k in once) delete once[k];
   for (const e of game.events.splice(0)) on[e.type]?.(e);
   if (banner && (banner.t -= real) <= 0) banner = null;
   if (!playing && game.done) { newMatch(true); game.countdown = 0; }
-  animate(dt); shake *= 1 - Math.min(1, real * 9); draw(); if (!playing) portraits();
-  if (coarse && playing) document.querySelector('[data-pad=sup]').classList.toggle('ready', game.fighters[0].charge >= 1);
+  const soft = net && !net.host;                          // ease the guest's corrections instead of snapping
+  if (soft) game.fighters.forEach((f, i) => { const v = views[i], k = Math.exp(-dt * 13); v.ox *= k; v.oy *= k; f.x += v.ox; f.y += v.oy; });
+  animate(dt); shake *= 1 - Math.min(1, real * 9); draw();
+  if (soft) game.fighters.forEach((f, i) => { f.x -= views[i].ox; f.y -= views[i].oy; }); if (!playing) portraits();
+  if (coarse && playing) document.querySelector('[data-pad=sup]').classList.toggle('ready', game.fighters[me].charge >= 1);
   requestAnimationFrame(frame);
 }
 menu(); resize(); addEventListener('resize', resize);
-window.arena = { get game() { return game; }, get brains() { return brains; } };
+window.arena = { get game() { return game; }, get brains() { return brains; }, get net() { return net; }, get views() { return views; } };
 requestAnimationFrame(frame);
 })();
