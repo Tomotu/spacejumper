@@ -104,10 +104,14 @@ const on = {
     burst(f.x, f.y, c, 60, 480, { r: 5 }); burst(f.x, f.y, SKIN[f.kit.id].scale, 26, 340, { r: 9, shard: true }); burst(f.x, f.y, SKIN[f.kit.id].bone, 16, 380, { r: 6, shard: true });
     banner = { text: 'Knockout', t: 1.1, max: 1.1, col: by ? hot(by.id) : '#fff' }; tone(140, 25, 1, 'sawtooth', .25); hiss(900, 60, .9, .4);
   },
-  over: ({ f }) => { if (!playing) return; const g = game; setTimeout(() => { if (g !== game || !playing) return; const mine = f.id === me, p2 = twoUp();
-    $('cardTitle').textContent = p2 && f.id < 2 ? `Player ${f.id + 1} wins` : mine ? 'Victory' : 'Defeated'; $('cardTitle').style.color = hot(f.id);
-    $('cardText').textContent = g.mode === 'duel' ? `${f.kit.name} takes it ${f.wins} to ${g.fighters.find(o => o !== f).wins}.` : `${f.kit.name} reached ${f.kos} knockouts first.`; $('card').hidden = false; $('again').focus(); }, 1700); },
+  over: ({ f }) => { if (!playing) return; const g = game; setTimeout(() => { if (g === game && playing && $('card').hidden) result(f); }, 1700); },
 };
+/* two of the same dragon can meet online, so the later ones are numbered */
+const called = f => { const n = game.fighters.filter(o => o.kit === f.kit && o.id <= f.id).length; return f.kit.name + (n > 1 ? ' ' + n : ''); };
+function result(f) {
+  const mine = f.id === me; $('cardTitle').textContent = twoUp() && f.id < 2 ? `Player ${f.id + 1} wins` : mine ? 'Victory' : 'Defeated'; $('cardTitle').style.color = hot(f.id);
+  $('cardText').textContent = game.mode === 'duel' ? `${called(f)} takes it ${f.wins} to ${game.fighters.find(o => o !== f).wins}.` : `${mine && net ? 'You' : called(f)} reached ${f.kos} knockouts first.`; $('card').hidden = false; $('again').focus();
+}
 const glowPop = (x, y, col, r) => fx.push({ k: 'glow', x, y, col, r, life: 1, rate: 4 });
 
 /* ---- input ---- */
@@ -212,17 +216,17 @@ function bars(c, f) {
   if (!playing) return;
   if (!brains[f.id]) { for (let i = 0; i < 3; i++) { c.fillStyle = '#000c'; c.fillRect(x + i * 20.5, y + 10, 19, 5); c.fillStyle = k.hot; c.fillRect(x + i * 20.5 + 1, y + 11, 17 * (i < f.ammo ? 1 : i === f.ammo ? f.load / f.kit.reload : 0), 3); }
     if (f.charge >= 1) { ring(c, f.x, f.y, 44 + Math.sin(clock * 7) * 3, k.hot, 2.5); } }
-  c.font = '700 13px "Segoe UI",Roboto,sans-serif'; c.textAlign = 'center'; c.fillStyle = '#fff'; c.strokeStyle = '#000'; c.lineWidth = 3; const n = mine ? (twoUp() ? 'P1' : 'You') : f.id === 1 && twoUp() ? 'P2' : f.kit.name; c.strokeText(n, f.x, y - 6); c.fillText(n, f.x, y - 6);
+  c.font = '700 13px "Segoe UI",Roboto,sans-serif'; c.textAlign = 'center'; c.fillStyle = '#fff'; c.strokeStyle = '#000'; c.lineWidth = 3; const n = mine ? (twoUp() ? 'P1' : 'You') : f.id === 1 && twoUp() ? 'P2' : called(f); c.strokeText(n, f.x, y - 6); c.fillText(n, f.x, y - 6);
 }
 const FONT = 'Anton,Impact,Haettenschweiler,"Arial Narrow Bold",sans-serif';
 function label(c, text, x, y, size, col, align = 'center') { c.font = `${size}px ${FONT}`; c.textAlign = align; c.lineJoin = 'round'; c.strokeStyle = '#0b0c0e'; c.lineWidth = size * .2; c.strokeText(text, x, y); c.fillStyle = col; c.fillText(text, x, y); }
 function hud(c) {
   const fs = game.fighters;
-  if (game.mode === 'duel') fs.forEach((f, i) => { const m = i ? 1 : -1, x = W / 2 + m * 60; label(c, f.kit.name, x + m * 84, 33, 26, hot(i), i ? 'left' : 'right'); for (let n = 0; n < game.goal; n++) { const px = x + m * n * 24; poly(c, [[px, 12], [px + 9, 23], [px, 34], [px - 9, 23]], n < f.wins ? hot(i) : '#0b0c0e', '#8b8f99', 2); } });
-  else fs.forEach((f, i) => { const x = W / 2 + (i - (fs.length - 1) / 2) * 150; label(c, `${f.kit.name} ${f.kos}/${game.goal}`, x, 32, 22, hot(i)); });
+  if (game.mode === 'duel') fs.forEach((f, i) => { const m = i ? 1 : -1, x = W / 2 + m * 60; label(c, called(f), x + m * 84, 33, 26, hot(i), i ? 'left' : 'right'); for (let n = 0; n < game.goal; n++) { const px = x + m * n * 24; poly(c, [[px, 12], [px + 9, 23], [px, 34], [px - 9, 23]], n < f.wins ? hot(i) : '#0b0c0e', '#8b8f99', 2); } });
+  else fs.forEach((f, i) => { const x = W / 2 + (i - (fs.length - 1) / 2) * 150; label(c, `${net && i === me ? 'You' : called(f)} ${f.kos}/${game.goal}`, x, 32, 22, hot(i)); });
   if (game.mode === 'duel') label(c, Math.max(0, Math.ceil(40 - game.time)) || 'Storm', W / 2, 33, 24, '#fff');
   if (coarse) return;
-  fs.forEach((f, i) => { if (brains[i]) return; const left = i === me, k = SKIN[f.kit.id];
+  fs.forEach((f, i) => { if (brains[i] || (net && game.mode === 'brawl' && i !== me)) return; const left = i === me, k = SKIN[f.kit.id];
     [['Portal', 1 - f.portalCd / PORTAL_CD], ['Dash', 1 - f.dashCd / DASH_CD], [f.kit.supName, f.charge]].forEach(([n, q], j) => { const w = 122, x = left ? 14 + j * 130 : W - 14 - 122 - (2 - j) * 130, y = H - 34, full = q >= 1;
       c.fillStyle = '#0b0c0ee0'; c.fillRect(x, y, w, 25); c.fillStyle = full ? k.hot : k.edge; c.fillRect(x + 2, y + 2, (w - 4) * clamp(q, 0, 1), 21); c.font = `17px ${FONT}`; c.textAlign = 'center'; c.fillStyle = full ? '#0b0c0e' : '#fff'; c.fillText(n, x + w / 2, y + 19); }); });
 }
@@ -271,10 +275,10 @@ const coarse = matchMedia('(pointer: coarse)').matches; let choosing = 'a';
 $('picks').innerHTML = DRAGONS.map((d, i) => `<button class="pick" data-i="${i}" style="--hot:${SKIN[d.id].hot}"><canvas width="500" height="400"></canvas><strong>${d.name}</strong><em>${d.role}</em><span>${d.text}</span></button>`).join('');
 const faces = [...document.querySelectorAll('.pick canvas')].map(c => c.getContext('2d'));
 function refresh() {
-  if (coarse && pick.foe === 'p2') pick.foe = 'cpu'; if (pick.foe === 'net') pick.mode = 'duel';
+  if (coarse && pick.foe === 'p2') pick.foe = 'cpu';
   document.querySelectorAll('.pick').forEach((el, i) => { el.querySelectorAll('u').forEach(u => u.remove()); const tag = (t, k) => { const u = document.createElement('u'); u.className = k; u.textContent = t; el.append(u); }; const two = pick.foe === 'p2', online = pick.foe === 'net'; if (pick.a === i) tag(two ? 'Player 1' : 'You', 'a'); if (!online && pick.b === i) tag(two ? 'Player 2' : 'Rival', 'b'); });
   for (const n of ['mode', 'foe', 'level']) for (const b of $(n).children) b.setAttribute('aria-pressed', b.dataset.v === pick[n]);
-  $('level').hidden = pick.foe === 'net' || (pick.mode === 'duel' && pick.foe === 'p2'); $('mode').hidden = pick.foe === 'net'; $('nethelp').hidden = pick.foe !== 'net'; $('go').textContent = pick.foe === 'net' ? 'Find a rival' : 'Fight'; $('p2help').hidden = pick.foe !== 'p2'; remember();
+  $('level').hidden = pick.foe === 'net' || (pick.mode === 'duel' && pick.foe === 'p2'); $('nethelp').hidden = pick.foe !== 'net'; $('go').textContent = pick.foe !== 'net' ? 'Fight' : pick.mode === 'brawl' ? 'Find rivals' : 'Find a rival'; $('p2help').hidden = pick.foe !== 'p2'; remember();
 }
 /* first click sets your dragon, the next sets the rival, and so on */
 $('picks').onclick = e => { const b = e.target.closest('.pick'); if (!b) return; if (pick.foe === 'net') pick.a = +b.dataset.i; else pick[choosing] = +b.dataset.i; choosing = pick.foe === 'net' ? 'a' : choosing === 'a' ? 'b' : 'a'; refresh(); };
@@ -290,60 +294,81 @@ function enter() { playing = true; document.activeElement?.blur(); $('menu').hid
 $('go').onclick = $('again').onclick = begin; $('back').onclick = $('quit').onclick = menu;
 $('mute').onclick = e => { const b = e.currentTarget, m = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', m); b.textContent = m ? 'Sound off' : 'Sound on'; b.blur(); };
 
-/* ---- online duels ---- */
-let room = null, lobby = null;
-const status = (t, busy) => { $('netTitle').textContent = busy ? 'Looking for a rival' : 'Online'; $('netText').textContent = t; $('net').hidden = false; };
+/* ---- online ---- */
+let room = null, lobby = null, lastCall = null;
+const status = (t, busy) => { $('netTitle').textContent = busy ? pick.mode === 'brawl' ? 'Gathering dragons' : 'Looking for a rival' : 'Online'; $('netText').textContent = t; $('netGo').hidden = true; $('net').hidden = false; };
+const quietly = p => p.catch(() => {}), dragonOf = d => DRAGONS[d] ? d : 0;
 async function seek() {
-  const my = lobby = { vs: null, dead: false }; status('Connecting…', true);
+  const my = lobby = { vs: null, dead: false }, brawl = pick.mode === 'brawl'; status('Connecting…', true);
   try { room ||= await Promise.race([window.claude?.use ? window.claude.use('room') : null, new Promise(r => setTimeout(() => r(null), 12000))]); } catch { room = null; }
   if (my.dead) return;
-  if (!room) return status('This copy cannot connect. Online duels work on the claude.ai page, for people who are signed in and can open it.');
-  const say = p => room.presence(p).catch(() => {}); my.say = say;
+  if (!room) return status('This copy cannot connect. Online fights work on the claude.ai page, for people who are signed in and can open it.');
+  const say = p => quietly(room.presence(p)); my.say = say;
+  const found = () => { my.dead = true; my.off(); clearInterval(my.poll); };
   const look = () => {
     if (my.dead) return; const all = room.peers(), self = all.find(p => p.sameTab); if (!self) return;
-    const others = all.filter(p => !p.sameTab && p.kind !== 'agent').length;
-    $('netText').textContent = others ? `${others} other ${others === 1 ? 'window has' : 'windows have'} the game open. Waiting for someone to press Find a rival.` : 'Nobody else has the game open yet. Send a friend the link and leave this open.';
+    const others = all.filter(p => !p.sameTab && p.kind !== 'agent').length, alone = 'Nobody else has the game open yet. Send friends the link and leave this open.';
+    if (brawl) {
+      const r = Net.gather(self.peer, all, lastCall), n = r.group?.length || 0;
+      if (r.start) { const l = r.group.map(p => p.peer), d = r.group.map(p => dragonOf(p.presence.d)); for (let k = 0; d.length < 4; k++) if (!d.includes(k % 4) || k > 3) d.push(k % 4); r.go = { n: Net.roomName(...l) + '-' + Math.random().toString(36).slice(2, 7), l, d }; say({ go: r.go, w: null }); }
+      if (r.go) { found(); lastCall = r.go.n; return connect(self.peer, r.go.n, r.go.l, r.go.d.map(dragonOf)); }
+      $('netText').textContent = n > 1 ? `${n} of 4 dragons are ready. The fight starts at four, or start now and CPUs take the empty places.` : others ? `${others} other ${others === 1 ? 'window has' : 'windows have'} the game open. Waiting for them to choose Four-way brawl and press Find rivals.` : alone;
+      $('netGo').hidden = n < 2 || !r.group.some(p => p.sameTab); return;
+    }
+    $('netText').textContent = others ? `${others} other ${others === 1 ? 'window has' : 'windows have'} the game open. Waiting for someone to choose Duel and press Find a rival.` : alone;
     const r = Net.pair(self.peer, my.vs, all); if (r.vs !== my.vs) { my.vs = r.vs; say({ vs: r.vs }); }
-    if (r.go) { my.dead = true; my.off(); clearInterval(my.poll); connect(self.peer, r.them); }
+    if (r.go) { found(); const mine = [self.peer, pick.a], them = [r.them.peer, dragonOf(r.them.presence.d)], two = mine[0] < them[0] ? [mine, them] : [them, mine]; connect(self.peer, Net.roomName(mine[0], them[0]), two.map(p => p[0]), two.map(p => p[1])); }
   };
-  say({ w: 1, d: pick.a, vs: null }); my.off = room.onPeers(look, () => { if (!my.dead) status('The connection was closed. Reload the page to try again.'); }); my.poll = setInterval(look, 700);
+  say({ w: brawl ? 2 : 1, d: pick.a, vs: null, r: null, go: null }); my.off = room.onPeers(look, () => { if (!my.dead) status('The connection was closed. Reload the page to try again.'); }); my.poll = setInterval(look, 700);
 }
-function stopSeeking() { if (!lobby) return; lobby.dead = true; lobby.off?.(); clearInterval(lobby.poll); lobby.say?.({ w: null, vs: null, d: null }); lobby = null; $('net').hidden = true; }
-async function connect(mine, them) {
-  const seekSay = lobby.say, my = lobby; status('Rival found. Entering the arena…', true); let ch;
-  try { ch = await room.join(Net.roomName(mine, them.peer)); } catch { seekSay({ w: null, vs: null }); return status('Could not open the arena. Close this and try again.'); }
-  setTimeout(() => seekSay({ w: null, vs: null, d: null }), 1500);       // stay visible long enough for the other side to agree
-  if (lobby !== my) return ch.leave().catch(() => {});
-  lobby = null; $('net').hidden = true; const d = DRAGONS[them.presence.d] ? them.presence.d : 0;
-  net = { ch, peer: them.peer, host: mine < them.peer, list: mine < them.peer ? [pick.a, d] : [d, pick.a], match: 0, ready: 0, theirs: 0, heard: performance.now(), sent: 0, key: Net.hash([mine, them.peer].sort().join()) };
-  net.off = ch.onPeers(({ peers }) => { const p = peers.find(q => q.peer === net?.peer); if (p) hear(p.presence); });
+const quiet = { w: null, vs: null, d: null, r: null, go: null };
+function stopSeeking() { if (!lobby) return; lobby.dead = true; lobby.off?.(); clearInterval(lobby.poll); lobby.say?.(quiet); lobby = null; $('net').hidden = true; }
+/* ids: everyone playing, host first. dragons: one per fighter, CPUs last. */
+async function connect(mine, name, ids, dragons) {
+  const my = lobby; status('Entering the arena…', true); let ch;
+  setTimeout(() => { if (!lobby) my.say(quiet); }, 2500);                  // stay visible long enough for the others to agree
+  try { ch = await room.join(name); } catch { my.say(quiet); return status('Could not open the arena. Close this and try again.'); }
+  if (lobby !== my) return quietly(ch.leave());
+  lobby = null; $('net').hidden = true; const now = performance.now(), at = ids.indexOf(mine);
+  net = { ch, ids, at, host: at === 0, list: dragons, mode: dragons.length > 2 ? 'brawl' : 'duel', match: 0, ready: 0, readyAt: 0, theirs: ids.map(() => 0), heard: ids.map(() => now), last: [], gone: new Set(), sent: 0, key: Net.hash(name) };
+  net.off = ch.onPeers(({ peers, left }) => {
+    for (const p of peers) { const i = net ? net.ids.indexOf(p.peer) : -1; if (i >= 0 && i !== net.at && net.last[i] !== p.presence) { net.last[i] = p.presence; hear(i, p.presence); } }
+    for (const p of left || []) { const i = net ? net.ids.indexOf(p.peer) : -1; if (i >= 0) net.heard[i] = Math.min(net.heard[i], performance.now() - 6000); }   // probably gone: wait only 3 seconds more
+  });
   startOnline();
 }
 function startOnline() {
-  me = net.host ? 0 : 1; brains = [null, null]; game = new Game({ dragons: net.list, mode: 'duel', map: (net.key + net.match) % MAPS.length }); dress();
-  net.side = net.host ? new Net.Host(game) : new Net.Guest(game); if (!net.host) game.events = []; enter(); $('again').textContent = 'Rematch'; $('again').disabled = false;
+  me = net.at; brains = net.list.map(() => null); game = new Game({ dragons: net.list, mode: net.mode, map: (net.key + net.match) % MAPS.length }); dress();
+  if (net.host) { net.cpu = net.list.map((_, i) => new Brain(i, 1)); net.side = new Net.Host(game, net.ids.map((_, i) => i).filter(i => i && !net.gone.has(i))); } else { net.side = new Net.Guest(game, me); game.events = []; }
+  enter(); $('again').textContent = 'Rematch'; $('again').disabled = false;
 }
-function rematch() { net.ready = net.match + 1; $('again').textContent = 'Waiting for rival'; $('again').disabled = true; agree(); }
-function agree() { if (net.ready > net.match && net.theirs > net.match) { net.match++; startOnline(); } }
-function hear(p) {
-  net.heard = performance.now(); if (Number.isFinite(p.r) && p.r !== net.theirs) { net.theirs = p.r; agree(); }
-  const s = p.s; if (!s || s.n !== net.match) return; if (net.host) return net.side.receive(s);
-  const before = game.fighters.map((f, i) => [f.x + views[i].ox, f.y + views[i].oy, f.warps]);
+function rematch() { net.ready = net.match + 1; net.readyAt = performance.now(); $('again').textContent = net.mode === 'duel' ? 'Waiting for rival' : 'Waiting for rivals'; $('again').disabled = true; }
+/* The host starts the next match once everyone still here has asked; a brawl waits 20 seconds at most. */
+function agree(now) { if (net.ready > net.match && (net.ids.every((_, i) => !i || net.gone.has(i) || net.theirs[i] > net.match) || (net.mode === 'brawl' && now - net.readyAt > 20000))) { net.match++; startOnline(); } }
+function hear(i, p) {
+  net.heard[i] = performance.now(); if (Number.isFinite(p.r)) net.theirs[i] = p.r; const s = p.s; if (!s) return;
+  if (net.host) { if (net.gone.delete(i)) net.side.join(i); if (s.n === net.match) net.side.receive(s, i); return; }
+  if (i !== 0) return; if (Number.isInteger(s.n) && s.n > net.match) { net.match = s.n; startOnline(); } if (s.n !== net.match) return;
+  const before = game.fighters.map((f, j) => [f.x + views[j].ox, f.y + views[j].oy, f.warps]);
   let ev; try { ev = net.side.receive(s); } catch { return; }           // a broken message is skipped like a lost one
-  game.fighters.forEach((f, i) => { const [x, y, w] = before[i], d = Math.hypot(x - f.x, y - f.y); Object.assign(views[i], d < 110 && w === f.warps ? { ox: x - f.x, oy: y - f.y } : { ox: 0, oy: 0 }); });
-  for (const e of ev) if (!Net.Guest.own(e)) on[e.type]?.(e);
+  game.fighters.forEach((f, j) => { const [x, y, w] = before[j], d = Math.hypot(x - f.x, y - f.y); Object.assign(views[j], d < 110 && w === f.warps ? { ox: x - f.x, oy: y - f.y } : { ox: 0, oy: 0 }); });
+  for (const e of ev) if (!Net.Guest.own(e, me)) on[e.type]?.(e);
 }
 function netFrame() {
-  let used = false; const c = human(me), now = performance.now();
-  while (acc >= STEP) { net.side.step(c); acc -= STEP; used = true; }
-  if (net.host) net.side.note(game.events); else game.events = game.events.filter(e => Net.Guest.own(e));
-  if (now - net.sent > 32) { net.sent = now; net.ch.presence({ r: net.ready, s: { n: net.match, ...(net.host ? net.side.state() : net.side.packet()) } }).catch(() => {}); }
-  const quiet = now - net.heard; if (quiet > 9000) { lost(); return used; } $('lag').hidden = quiet < 1200;
+  let used = false; const c = human(me), now = performance.now(), age = i => now - net.heard[i];
+  while (acc >= STEP) { net.side.step(c, i => net.cpu[i].think(game, STEP)); acc -= STEP; used = true; }
+  if (net.host) net.side.note(game.events); else game.events = game.events.filter(e => Net.Guest.own(e, me));
+  if (now - net.sent > 32) { net.sent = now; quietly(net.ch.presence({ r: net.ready, s: { n: net.match, ...(net.host ? net.side.state() : net.side.packet()) } })); }
+  if (game.done && game.over && $('card').hidden) result(game.over);     // in case the message announcing it was lost
+  if (net.host && net.mode === 'brawl') net.ids.forEach((_, i) => { if (i && age(i) > 9000 && !net.gone.has(i)) { net.gone.add(i); net.side.drop(i); } });
+  else { const wait = age(net.host ? 1 : 0); if (wait > 9000) { lost(); return used; } $('lag').hidden = wait < 1200; }
+  if (net.host) agree(now);
   return used;
 }
-function lost() { hangUp(); playing = false; newMatch(true); game.countdown = 0; $('top').hidden = $('touch').hidden = $('card').hidden = true; $('menu').hidden = false; refresh(); status('Your rival left the arena.'); }
-function hangUp() { stopSeeking(); if (net) { net.off?.(); net.ch.leave().catch(() => {}); net = null; } $('lag').hidden = true; $('again').disabled = false; $('again').textContent = 'Rematch'; }
+function lost() { const brawl = net.mode === 'brawl'; hangUp(); playing = false; newMatch(true); game.countdown = 0; $('top').hidden = $('touch').hidden = $('card').hidden = true; $('menu').hidden = false; refresh(); status(brawl ? 'The player hosting the brawl left, so it has ended.' : 'Your rival left the arena.'); }
+function hangUp() { stopSeeking(); if (net) { net.off?.(); quietly(net.ch.leave()); net = null; } $('lag').hidden = true; $('again').disabled = false; $('again').textContent = 'Rematch'; }
 $('netStop').onclick = () => { stopSeeking(); $('net').hidden = true; };
+$('netGo').onclick = () => { lobby?.say?.({ r: 1 }); $('netGo').disabled = true; setTimeout(() => { $('netGo').disabled = false; }, 1500); };
 
 /* ---- loop: fixed steps, so speed never depends on the screen ---- */
 let last = performance.now(), acc = 0;

@@ -1,5 +1,5 @@
-/* Online duels. The host's browser is the referee: it runs the real fight and sends out the whole
-   state about 30 times a second. The guest sends its controls, plays ahead locally so it feels
+/* Online fights. The host's browser is the referee: it runs the real fight and sends out the whole
+   state about 30 times a second. Each guest sends its controls, plays ahead locally so it feels
    instant, and rewinds onto each state that arrives. Any message may be lost: the next replaces it. */
 (function (root) {
 const SJ = typeof module !== 'undefined' ? require('./core.js') : root.SJ;
@@ -22,7 +22,7 @@ function pack(g) {
 function unpack(g, d) {
   const [round, time, countdown, ending, over, done, sid] = d.s;
   Object.assign(g, { round, time, countdown, ending, over: over >= 0 ? g.fighters[over] : null, done: !!done, sid });
-  g.inset = time > 40 ? Math.min(540, SJ.T + (time - 40) * 13) : 0;
+  g.inset = g.mode === 'duel' && time > 40 ? Math.min(540, SJ.T + (time - 40) * 13) : 0;
   d.f.forEach(([n, dead, cast, burst, struck, portals], i) => {
     const f = g.fighters[i]; if (!f) return;
     NUM.forEach((k, j) => { f[k] = num(n[j]); }); f.dead = !!dead;
@@ -52,44 +52,51 @@ class Presses {
   apply(c) { const o = { ...c }; BTN.forEach((k, i) => { if (this.left[i] > 0) { o[k] = true; this.left[i]--; } }); return o; }
 }
 
+const idle = () => ({ mx: 0, my: 0, aim: 0, dist: 260 });
 class Host {
-  constructor(game) { this.g = game; this.seq = 0; this.evN = 0; this.log = []; this.t = -1; this.age = 0; this.p = new Presses(); this.cur = { mx: 0, my: 0, aim: 0, dist: 260 }; this.clock = 0; this.mine = null; }
-  receive(m) {
-    if (!m || !Array.isArray(m.v) || !Array.isArray(m.c) || !(m.t > this.t)) return;
-    const [mx, my, aim, dist, held] = m.v.map(v => num(v)); this.t = m.t; this.age = 0;
-    this.cur = { mx: SJ.clamp(mx, -1, 1), my: SJ.clamp(my, -1, 1), aim, dist: SJ.clamp(dist, 0, 2000) }; BTN.forEach((k, i) => { this.cur[k] = !!(held >> i & 1); if (num(m.c[i]) > this.p.n[i]) { this.p.n[i] = m.c[i]; this.p.left[i] = HOLD; } });
+  /* `guests` are the fighters played from elsewhere. The host is always fighter 0. */
+  constructor(game, guests = [1]) { this.g = game; this.seq = 0; this.evN = 0; this.log = []; this.clock = 0; this.far = []; this.ins = []; guests.forEach(i => this.join(i)); }
+  join(i) { this.far[i] = { t: -1, age: 0, p: new Presses(), cur: idle() }; }
+  drop(i) { this.far[i] = null; }
+  receive(m, i = 1) {
+    const f = this.far[i]; if (!f || !m || !Array.isArray(m.v) || !Array.isArray(m.c) || !(m.t > f.t)) return;
+    const [mx, my, aim, dist, held] = m.v.map(v => num(v)); f.t = m.t; f.age = 0;
+    f.cur = { mx: SJ.clamp(mx, -1, 1), my: SJ.clamp(my, -1, 1), aim, dist: SJ.clamp(dist, 0, 2000) }; BTN.forEach((k, j) => { f.cur[k] = !!(held >> j & 1); if (num(m.c[j]) > f.p.n[j]) { f.p.n[j] = m.c[j]; f.p.left[j] = HOLD; } });
   }
-  step(mine) { this.mine = mine; this.g.step([mine, this.p.apply(this.cur)]); this.age++; this.clock += STEP; }
+  /* `cpu(i)` gives the controls for fighters nobody is playing */
+  step(mine, cpu = idle) { this.ins = this.g.fighters.map((_, i) => { const f = this.far[i]; if (f) f.age++; return i === 0 ? mine : f ? f.p.apply(f.cur) : cpu(i); }); this.g.step(this.ins); this.clock += STEP; }
   /* everything that happened goes out for half a second, so the guest sees it even if some are lost */
   note(events) { for (const e of events) if (!(e.type === 'warp' && !e.fighter)) this.log.push([++this.evN, this.clock, packEvent(e)]); this.log = this.log.filter(e => this.clock - e[1] < .5); }
   state() {
-    const m = this.mine || this.cur, d = { q: ++this.seq, a: this.t, g: this.age, c: this.p.n, m: [r2(m.mx), r2(m.my), r2(num(m.aim))], ...pack(this.g), e: this.log.map(e => [e[0], e[2]]) };
+    const d = { q: ++this.seq, k: this.g.fighters.map((_, i) => { const f = this.far[i]; return f ? [f.t, f.age, f.p.n] : 0; }), m: this.g.fighters.map((_, i) => { const m = this.ins[i] || idle(); return [r2(m.mx), r2(m.my), r2(num(m.aim))]; }), ...pack(this.g), e: this.log.map(e => [e[0], e[2]]) };
     while (d.e.length && JSON.stringify(d).length > 3700) d.e.shift(); while (d.h.length && JSON.stringify(d).length > 3700) d.h.shift();
     return d;
   }
 }
 
 class Guest {
-  constructor(game) { this.g = game; game.predict = true; this.tick = 0; this.hist = []; this.pulses = []; this.p = new Presses(); this.q = 0; this.ev = 0; this.foe = { mx: 0, my: 0, aim: 0 }; this.got = false; }
+  constructor(game, id = 1) { this.g = game; this.id = id; game.predict = true; this.tick = 0; this.hist = []; this.pulses = []; this.p = new Presses(); this.q = 0; this.ev = 0; this.foes = game.fighters.map(idle); this.got = false; }
   step(c) {
     const n = [...this.p.n]; this.p.read(c); this.p.n.forEach((v, i) => { if (v > n[i]) this.pulses.push({ tick: this.tick, i, n: v }); });
     this.last = c; const input = this.p.apply(c); this.hist[this.tick % 128] = input; this.tick++;
-    if (this.got) this.g.step([this.foe, input]);
+    if (this.got) this.sim(input);
   }
-  packet() { const c = this.last || {}; return { t: this.tick, v: [r2(c.mx), r2(c.my), Number.isFinite(c.aim) ? Math.round(c.aim * 1000) / 1000 : this.g.fighters[1].aim, Math.round(num(c.dist, 260)), BTN.reduce((m, k, i) => m | (c[k] ? 1 << i : 0), 0)], c: this.p.n }; }
+  sim(input) { this.g.step(this.foes.map((f, i) => i === this.id ? input : f)); }
+  packet() { const c = this.last || {}; return { t: this.tick, v: [r2(c.mx), r2(c.my), Number.isFinite(c.aim) ? Math.round(c.aim * 1000) / 1000 : this.g.fighters[this.id].aim, Math.round(num(c.dist, 260)), BTN.reduce((m, k, i) => m | (c[k] ? 1 << i : 0), 0)], c: this.p.n }; }
   /* Returns the events not seen before. */
   receive(d) {
     if (!d || !(d.q > this.q) || !Array.isArray(d.f) || d.f.length !== this.g.fighters.length) return [];
-    this.q = d.q; this.got = true; const g = this.g, keep = g.events; g.events = []; unpack(g, d); this.foe = { mx: num(d.m[0]), my: num(d.m[1]), aim: num(d.m[2]), dist: 260 };
-    this.pulses = this.pulses.filter(p => p.n > num(d.c[p.i]) && this.tick - p.tick < 120);
-    const from = Math.max(d.a >= 0 ? d.a + d.g : this.tick, this.tick - MAX_REPLAY), late = this.pulses.filter(p => p.tick < from);
-    for (let t = from, k = 0; t < this.tick; t++, k++) { const input = { ...this.hist[t % 128] }; if (k < HOLD) for (const p of late) input[BTN[p.i]] = true; g.step([this.foe, input]); }
+    this.q = d.q; this.got = true; const g = this.g, keep = g.events; g.events = []; unpack(g, d); this.foes = d.m.map(m => ({ mx: num(m[0]), my: num(m[1]), aim: num(m[2]), dist: 260 }));
+    const [at, age, seen] = d.k[this.id] || [-1, 0, [0, 0, 0, 0]];
+    this.pulses = this.pulses.filter(p => p.n > num(seen[p.i]) && this.tick - p.tick < 120);
+    const from = Math.max(at >= 0 ? at + age : this.tick, this.tick - MAX_REPLAY), late = this.pulses.filter(p => p.tick < from);
+    for (let t = from, k = 0; t < this.tick; t++, k++) { const input = { ...this.hist[t % 128] }; if (k < HOLD) for (const p of late) input[BTN[p.i]] = true; this.sim(input); }
     g.events = keep;
     const fresh = d.e.filter(e => e[0] > this.ev); if (fresh.length) this.ev = fresh[fresh.length - 1][0];
     return fresh.map(e => unpackEvent(g, e[1]));
   }
   /* The guest shows its own moves at once and takes everything else from the host. */
-  static own(e) { return ['cast', 'fire', 'dash'].includes(e.type) && e.f && e.f.id === 1; }
+  static own(e, id = 1) { return ['cast', 'fire', 'dash'].includes(e.type) && e.f && e.f.id === id; }
 }
 
 /* ---- finding someone: everybody waiting is in the lobby; the higher id asks the lowest one free ---- */
@@ -100,8 +107,16 @@ function pair(me, vs, peers) {
   const asks = free.find(p => p.presence.vs === me); if (asks) return { vs: asks.peer, go: true, them: asks };
   const t = free.find(p => !p.presence.vs); return { vs: t && t.peer < me ? t.peer : null };
 }
+/* A brawl gathers everyone waiting; the lowest id of the first four leads and names who is in. It goes
+   ahead at four, or as soon as any of them asks to start. Whoever is missing is played by a CPU. */
+function gather(me, peers, done) {
+  const call = peers.filter(p => { const g = p.presence.go; return g && g.n !== done && Array.isArray(g.l) && g.l[0] === p.peer && g.l.length <= 4 && g.l.includes(me) && Array.isArray(g.d) && typeof g.n === 'string'; }).sort((a, b) => a.peer < b.peer ? -1 : 1)[0];
+  if (call) return { go: call.presence.go };
+  const group = peers.filter(p => p.kind !== 'agent' && p.presence.w === 2).sort((a, b) => a.peer < b.peer ? -1 : 1).slice(0, 4);
+  return { group, start: group[0]?.peer === me && (group.length === 4 || (group.length > 1 && group.some(p => p.presence.r === 1))) };
+}
 const roomName = (a, b) => 'duel-' + [a, b].sort().map(s => hash(s).toString(36)).join('-');
 
-const api = { pack, unpack, Host, Guest, Presses, pair, roomName, hash };
+const api = { pack, unpack, Host, Guest, Presses, pair, gather, roomName, hash };
 if (typeof module !== 'undefined') module.exports = api; else root.Net = api;
 })(globalThis);

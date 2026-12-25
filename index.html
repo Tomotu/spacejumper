@@ -23,15 +23,15 @@
   <div id="help">
     <p><b>Player 1</b> <kbd>WASD</kbd> move, mouse aims, <kbd>Left click</kbd> attack, <kbd>Right click</kbd> portal, <kbd>E</kbd> super, <kbd>Space</kbd> dash</p>
     <p id="p2help"><b>Player 2</b> <kbd>Arrows</kbd> move, <kbd>Enter</kbd> attack, <kbd>/</kbd> portal, <kbd>.</kbd> super, <kbd>Right Shift</kbd> dash. Aims by itself. Or plug in a gamepad.</p>
-    <p id="nethelp">Both of you open this page and press Find a rival. You need to be signed in to Claude, and the owner has to share the page first.</p>
+    <p id="nethelp">Everyone opens this page, picks the same mode and searches for rivals. You need to be signed in to Claude, and the owner has to share the page first.</p>
     <p>Open two portals on any walls. Dragons and shots go through, and shots that do hit 35% harder.</p>
   </div>
 </section>
 
 <div id="top" hidden><button id="quit">Menu</button><button id="mute" aria-pressed="false">Sound on</button></div>
 <div id="card" hidden><h2 id="cardTitle"></h2><p id="cardText"></p><button id="again">Rematch</button><button id="back">Change dragons</button></div>
-<div id="lag" hidden>Waiting for your rival’s connection</div>
-<div id="net" hidden role="dialog" aria-labelledby="netTitle"><h2 id="netTitle"></h2><p id="netText" aria-live="polite"></p><button id="netStop">Close</button></div>
+<div id="lag" hidden>Waiting for the connection</div>
+<div id="net" hidden role="dialog" aria-labelledby="netTitle"><h2 id="netTitle"></h2><p id="netText" aria-live="polite"></p><button id="netGo" hidden>Start now</button><button id="netStop">Close</button></div>
 <div id="touch" hidden>
   <div class="pad" data-pad="move"><i></i><span>Move</span></div>
   <div class="pad small" data-pad="dash"><i></i><span>Dash</span></div>

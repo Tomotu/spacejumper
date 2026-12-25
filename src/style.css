@@ -46,3 +46,4 @@ button:disabled{opacity:.55;cursor:default}
 @media(pointer:coarse){#help p:not(:last-child):not(#nethelp){display:none}#foe [data-v=p2]{display:none}}
 
 #net{background:#17181b;box-shadow:0 0 0 100vmax #000a;z-index:9}
+#net button{margin:0 5px}
