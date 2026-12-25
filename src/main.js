@@ -1,17 +1,17 @@
 /* Input, sound, effects and the frame loop around the arena rules. */
 (function () {
-const { Game, DRAGONS, MAPS, T, COLS, ROWS, STEP, HALF, DASH_CD, PORTAL_CD, tangent, portalMatrix, mapPoint, clamp, turn } = SJ;
-const { W, H, LIFT, SKIN, poly, line, disc, ring, glow, zap } = Art, $ = id => document.getElementById(id), TAU = Math.PI * 2;
+const { Game, DRAGONS, MAPS, T, COLS, ROWS, STEP, HALF, DASH_CD, PORTAL_CD, tangent, portalMatrix, mapPoint, mapAngle, clamp, turn } = SJ;
+const { W, H, SKIN, poly, line, disc, ring, glow, zap } = Art, $ = id => document.getElementById(id), TAU = Math.PI * 2;
 const cv = $('game'), ctx = cv.getContext('2d'), calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const layer = () => { const c = document.createElement('canvas'); return [c, c.getContext('2d')]; };
-const [floorC, floorX] = layer(), [snapC, snapX] = layer(), rows = Array.from({ length: ROWS }, layer);
+const [floorC, floorX] = layer(), [snapC, snapX] = layer();
 
 /* ---- choices, remembered ---- */
 let pick = { a: 0, b: 1, mode: 'duel', foe: 'cpu', level: '1' };
 try { const s = JSON.parse(localStorage.getItem('spacejumper-arena')); if (s && DRAGONS[s.a] && DRAGONS[s.b]) pick = { ...pick, ...s }; } catch {}
 const remember = () => { try { localStorage.setItem('spacejumper-arena', JSON.stringify(pick)); } catch {} };
 
-let game, brains, views, fx = [], marks = [], clock = 0, scale = 1, shake = 0, freeze = 0, slow = 0, playing = false, banner = null, mapIndex = 0, me = 0, net = null;
+let game, brains, views, fx = [], clock = 0, scale = 1, shake = 0, freeze = 0, slow = 0, playing = false, banner = null, mapIndex = 0, me = 0, net = null;
 const twoUp = () => !net && pick.foe === 'p2';
 
 function newMatch(demo) {
@@ -23,21 +23,16 @@ function newMatch(demo) {
   dress();
 }
 function dress() {
-  views = game.fighters.map(() => ({ chain: [], flap: Math.random() * 6, fold: 0, body: 0, head: 0, jaw: 0, kick: 0, flash: 0, shownHp: 1, warpT: 0, trail: [], ox: 0, oy: 0 }));
-  fx = []; marks = []; banner = null; slow = freeze = 0; paint();
+  views = game.fighters.map(() => ({ chain: [], flap: Math.random() * 6, beat: 0, wing: .2, fold: .7, turn: 1, lean: 0, head: 0, run: 0, stride: 0, air: 0, squash: 0, jaw: 0, kick: 0, flash: 0, shownHp: 1, warpT: 0, trail: [], ox: 0, oy: 0 }));
+  fx = []; banner = null; slow = freeze = 0; paint();
 }
 function resize() {
   const vw = innerWidth, vh = innerHeight, w = Math.min(vw, vh * W / H);
   scale = w * Math.min(2, devicePixelRatio || 1) / W;
   for (const c of [cv, floorC, snapC]) { c.width = Math.round(W * scale); c.height = Math.round(H * scale); }
-  for (const [c] of rows) { c.width = Math.round(W * scale); c.height = Math.ceil((T + LIFT + 12) * scale); }
   cv.style.width = w + 'px'; cv.style.height = w * H / W + 'px'; if (game) paint();
 }
-function paint() {
-  floorX.setTransform(scale, 0, 0, scale, 0, 0); Art.floor(floorX, game);
-  rows.forEach(([cc, c], y) => { c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, cc.width, cc.height); c.setTransform(scale, 0, 0, scale, 0, (-y * T + LIFT + 12) * scale);
-    for (let x = 0; x < COLS; x++) if (game.solid(x, y)) Art.wallTile(c, game, x, y); });
-}
+function paint() { floorX.setTransform(scale, 0, 0, scale, 0, 0); Art.scene(floorX, game); }
 
 /* ---- sound ---- */
 let ac, noiseBuf;
@@ -58,17 +53,20 @@ const wake = () => { try { ac ||= new AudioContext(); ac.resume(); } catch {} };
 const jolt = n => { if (!calm) shake = Math.max(shake, n); };
 function burst(x, y, col, n, v, o = {}) {
   for (let i = 0; i < (calm ? n / 3 : n); i++) { const a = o.a !== undefined ? o.a + (Math.random() - .5) * (o.w || 1) : Math.random() * TAU, s = v * (.25 + Math.random());
-    fx.push({ k: 'bit', x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, col, r: (o.r || 3) * (.5 + Math.random()), life: 1, rate: 1.6 + Math.random() * 2, shard: o.shard }); }
+    fx.push({ k: 'bit', x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, g: o.shard ? 900 : 60, col, r: (o.r || 3) * (.5 + Math.random()), life: 1, rate: 1.6 + Math.random() * 2, shard: o.shard }); }
 }
 const wave = (x, y, col, r, rate = 2.6, w = 7) => fx.push({ k: 'wave', x, y, col, r, w, life: 1, rate });
 const hot = i => SKIN[game.fighters[i].kit.id].hot, coreOf = i => SKIN[game.fighters[i].kit.id].core;
 const say = (x, y, text, col, size = 20) => fx.push({ k: 'text', x, y, vx: (Math.random() - .5) * 40, vy: -70, text, col, size, life: 1, rate: 1.3 });
-const mouth = f => [f.x + Math.cos(f.aim) * 40, f.y + Math.sin(f.aim) * 40];
+const facing = f => Math.cos(f.aim) < 0 ? -1 : 1, mouth = f => [f.x + facing(f) * 27 + Math.cos(f.aim) * 26, f.y - 18 + Math.sin(f.aim) * 36];
 
 const on = {
-  round: e => { banner = { text: game.mode === 'duel' ? `Round ${e.n}` : 'Brawl', t: 2.2, max: 2.2 }; marks = []; },
+  round: e => { banner = { text: game.mode === 'duel' ? `Round ${e.n}` : 'Brawl', t: 2.2, max: 2.2 }; },
   fight: () => { banner = { text: 'Fight', t: .8, max: .8 }; tone(110, 55, .5, 'sawtooth', .16); hiss(900, 120, .4); },
   spawn: ({ f }) => { if (views) { const v = views[f.id]; v.chain = []; v.shownHp = 1; v.trail = []; wave(f.x, f.y, hot(f.id), 80); glowPop(f.x, f.y, hot(f.id), 90); } },
+  jump: ({ f }) => { views[f.id].squash = -.7; burst(f.x, f.y + 17, '#8a8d95', 7, 130, { a: -Math.PI / 2, w: 2.6, r: 4 }); tone(190, 330, .1, 'triangle', .05); },
+  flap: ({ f }) => { views[f.id].beat = 1; wave(f.x, f.y + 16, '#c9ccd4', 46, 4, 3); burst(f.x, f.y + 14, hot(f.id), 10, 220, { a: Math.PI / 2, w: 1.4 }); hiss(300, 900, .16, .2); },
+  land: ({ f, v }) => { views[f.id].squash = Math.min(1, v / 900); burst(f.x, f.y + 17, '#8a8d95', 4 + v / 90, 60 + v / 6, { a: -Math.PI / 2, w: 2.9, r: 4 }); if (v > 800) jolt(4); tone(100, 50, .08, 'sine', .1); },
   cast: ({ f, what }) => { if (what === 'portal') { tone(90, 420, .2, 'sawtooth', .05); hiss(200, 2400, .2, .12); } else if (what === 'sup') { tone(60, 300, .25, 'square', .08); wave(f.x, f.y, hot(f.id), 95, 3.4, 9); jolt(3); } },
   fire: ({ f, what, a }) => {
     const v = views[f.id], [x, y] = mouth(f), c = hot(f.id); v.kick = what === 'atk' ? .6 : 1; v.jaw = 1;
@@ -87,20 +85,20 @@ const on = {
   fizzle: ({ x, y, owner }) => { burst(x, y, '#8a8d95', 14, 160); burst(x, y, hot(owner), 8, 120); hiss(1200, 200, .2, .12); },
   warp: e => {
     const c = hot(e.owner), a = Math.atan2(e.ny, e.nx); wave(e.x, e.y, c, e.fighter ? 90 : 36, 3); burst(e.x, e.y, c, e.fighter ? 26 : 7, 330, { a, w: 1.5 });
-    if (e.fighter) { const v = views[e.b.id], t = Math.atan2(e.m[1], e.m[0]); v.chain = v.chain.map(q => mapPoint(e.m, ...q)); v.body += t; v.head += t; v.warpT = .32; v.trail = []; jolt(4); tone(240, 900, .2, 'sine', .14); hiss(400, 3000, .2, .15); }
+    if (e.fighter) { const v = views[e.b.id]; v.chain = v.chain.map(q => mapPoint(e.m, ...q)); if (e.m[0] < 0) v.turn *= -1; v.warpT = .32; v.trail = []; jolt(4); tone(240, 900, .2, 'sine', .14); hiss(400, 3000, .2, .15); }
     else e.b.trail = [];
   },
   trick: ({ f }) => say(f.x, f.y - 60, 'Portal shot', '#ffffff', 24),
   hit: ({ f, dmg, by, x, y }) => {
-    const v = views[f.id]; v.flash = 1; const c = by >= 0 ? hot(by) : '#ff4a1c'; burst(x, y, c, 9, 240); burst(x, y, '#ffffff', 3, 200, { r: 2 }); say(f.x, f.y - 36, dmg, by === me && playing ? '#ffffff' : '#ff9c86', 16 + Math.min(16, dmg / 70));
+    const v = views[f.id]; v.flash = 1; const c = by >= 0 ? hot(by) : '#ff4a1c'; burst(x, y, c, 9, 240); burst(x, y, '#ffffff', 3, 200, { r: 2 }); say(f.x, f.y - 46, dmg, by === me && playing ? '#ffffff' : '#ff9c86', 16 + Math.min(16, dmg / 70));
     if (dmg > 450) { freeze = Math.max(freeze, .045); jolt(6); } tone(180, 60, .12, 'square', .07); hiss(700, 200, .09, .16);
   },
-  end: ({ x, y, kind, owner }) => { const c = hot(owner); if (kind === 'meteor') { jolt(15); glowPop(x, y, c, 260); wave(x, y, c, 150, 2, 16); wave(x, y, '#fff', 100, 3, 6); burst(x, y, c, 60, 520, { r: 6 }); burst(x, y, '#1c0b08', 18, 400, { r: 8, shard: true }); marks.push([x, y, 60]); hiss(700, 50, .8, .5); tone(90, 28, .7, 'sine', .3); } else burst(x, y, c, 5, 130); },
+  end: ({ x, y, kind, owner }) => { const c = hot(owner); if (kind === 'meteor') { jolt(15); glowPop(x, y, c, 260); wave(x, y, c, 150, 2, 16); wave(x, y, '#fff', 100, 3, 6); burst(x, y, c, 60, 520, { r: 6 }); burst(x, y, '#1c0b08', 18, 400, { r: 8, shard: true }); hiss(700, 50, .8, .5); tone(90, 28, .7, 'sine', .3); } else burst(x, y, c, 5, 130); },
   ping: ({ x, y, owner }) => { burst(x, y, hot(owner), 6, 200); wave(x, y, hot(owner), 22, 5, 3); tone(1300, 700, .05, 'square', .03); },
   dash: ({ f, a }) => { burst(f.x, f.y, '#8a8d95', 14, 200, { a: a + Math.PI, w: 1.2, r: 5 }); wave(f.x, f.y, hot(f.id), 46, 4, 4); hiss(500, 1800, .16, .2); },
   charged: ({ f }) => { wave(f.x, f.y, hot(f.id), 70, 2.4); if (f.id === me) tone(330, 660, .25, 'triangle', .1); },
   ko: ({ f, by }) => {
-    const c = hot(f.id); freeze = .12; slow = game.mode === 'duel' ? 1.1 : .35; jolt(16); glowPop(f.x, f.y, c, 260); wave(f.x, f.y, c, 190, 1.7, 16); wave(f.x, f.y, '#fff', 110, 2.6, 6); marks.push([f.x, f.y, 44]);
+    const c = hot(f.id); freeze = .12; slow = game.mode === 'duel' ? 1.1 : .35; jolt(16); glowPop(f.x, f.y, c, 260); wave(f.x, f.y, c, 190, 1.7, 16); wave(f.x, f.y, '#fff', 110, 2.6, 6);
     burst(f.x, f.y, c, 60, 480, { r: 5 }); burst(f.x, f.y, SKIN[f.kit.id].scale, 26, 340, { r: 9, shard: true }); burst(f.x, f.y, SKIN[f.kit.id].bone, 16, 380, { r: 6, shard: true });
     banner = { text: 'Knockout', t: 1.1, max: 1.1, col: by ? hot(by.id) : '#fff' }; tone(140, 25, 1, 'sawtooth', .25); hiss(900, 60, .9, .4);
   },
@@ -146,59 +144,59 @@ function human(i) {
   if (i === me) {
     c.mx = k('KeyD') - k('KeyA'); c.my = k('KeyS') - k('KeyW');
     if (coarse) {
-      const m = pads.move; c.mx = m.x; c.my = m.y; const auto = target(f);
+      const m = pads.move; c.mx = m.x; c.my = m.y; c.jump = pads.jump.on; pads.jump.fire = null; const auto = target(f);
       const dir = v => Math.hypot(...v) > .3 ? { a: Math.atan2(v[1], v[0]), d: Math.hypot(...v) * 320 } : auto || { a: f.face, d: 240 };
       for (const n of ['atk', 'sup', 'portal', 'dash']) if (pads[n].fire) { const v = pads[n].fire; pads[n].fire = null; c[n] = true; if (n === 'dash') { if (Math.hypot(...v) > .3) [c.mx, c.my] = v; } else { const d = n === 'portal' && Math.hypot(...v) <= .3 ? { a: f.face, d: 0 } : dir(v); c.aim = d.a; c.dist = d.d; } }
         else if (pads[n].on && n !== 'dash' && Math.hypot(pads[n].x, pads[n].y) > .3) { c.aim = Math.atan2(pads[n].y, pads[n].x); f.aiming = n; }
-    } else { const dx = mouse.x - f.x, dy = mouse.y - f.y; c.aim = Math.atan2(dy, dx); c.dist = Math.hypot(dx, dy); c.atk = mouse.l || once.ml; c.portal = mouse.r || once.mr; c.sup = hit('KeyE'); c.dash = hit('Space'); }
+    } else { const dx = mouse.x - f.x, dy = mouse.y - f.y; c.aim = Math.atan2(dy, dx); c.dist = Math.hypot(dx, dy); c.atk = mouse.l || once.ml; c.portal = mouse.r || once.mr; c.sup = hit('KeyE'); c.dash = hit('ShiftLeft') || hit('KeyQ'); c.jump = !!(hit('Space') || hit('KeyW')); }
   } else {
-    c.mx = k('ArrowRight') - k('ArrowLeft'); c.my = k('ArrowDown') - k('ArrowUp'); c.atk = hit('Enter') || hit('NumpadEnter'); c.portal = hit('Slash'); c.sup = hit('Period'); c.dash = hit('ShiftRight');
+    c.mx = k('ArrowRight') - k('ArrowLeft'); c.my = k('ArrowDown') - k('ArrowUp'); c.atk = hit('Enter') || hit('NumpadEnter'); c.portal = hit('Slash'); c.sup = hit('Period'); c.dash = hit('ShiftRight'); c.jump = !!hit('ArrowUp');
     const t = target(f), g = [...(navigator.getGamepads?.() || [])].find(Boolean), z = v => Math.abs(v) > .2 ? v : 0;
     if (c.portal) c.aim = f.face; else if (t) { c.aim = t.a; c.dist = t.d; } else c.aim = f.face;
-    if (g) { const b = n => g.buttons[n]?.pressed; c.mx = clamp(c.mx + z(g.axes[0]), -1, 1); c.my = clamp(c.my + z(g.axes[1]), -1, 1); c.atk ||= b(7); c.portal ||= b(6); c.sup ||= b(5) || b(3); c.dash ||= b(0); if (z(g.axes[2]) || z(g.axes[3])) { c.aim = Math.atan2(g.axes[3], g.axes[2]); c.dist = 300; } else if (b(6)) c.aim = f.face; }
+    if (g) { const b = n => g.buttons[n]?.pressed; c.mx = clamp(c.mx + z(g.axes[0]), -1, 1); c.my = clamp(c.my + z(g.axes[1]), -1, 1); c.atk ||= b(7); c.portal ||= b(6); c.sup ||= b(5) || b(3); c.dash ||= b(1) || b(4); c.jump ||= !!b(0); if (z(g.axes[2]) || z(g.axes[3])) { c.aim = Math.atan2(g.axes[3], g.axes[2]); c.dist = 300; } else if (b(6)) c.aim = f.face; }
   }
   return c;
 }
 
 /* ---- animation state for each dragon ---- */
 function animate(dt) {
+  const ease = (a, b, k) => a + (b - a) * Math.min(1, dt * k);
   game.fighters.forEach((f, i) => {
-    const v = views[i]; if (f.dead) return;
-    const sp = Math.hypot(f.vx, f.vy), cast = f.cast && 1 - f.cast.t / f.cast.max, nearDoor = v.warpT > 0 || game.links().some(([p]) => { const a = game.local(p, f.x, f.y); return a.d < 58 && a.d > -9 && Math.abs(a.o) < HALF; });
-    const dash = f.dashT > 0 || f.strike > 0, want = dash ? 1 : nearDoor ? .85 : f.boost > 0 ? .55 : 0, ease = (a, b, k) => a + (b - a) * Math.min(1, dt * k);
-    v.fold = ease(v.fold, want, 16); v.flap += dt * (5 + sp * .045 + (f.cast ? 10 : 0));
-    v.head += turn(v.head, f.aim) * Math.min(1, dt * 22);
-    const lead = sp > 40 ? Math.atan2(f.vy, f.vx) : f.aim, body = Math.abs(turn(lead, f.aim)) > 1.9 && !dash ? lead + Math.PI : lead;   // back-pedal rather than spin
-    v.body += turn(v.body, (f.cast || f.burst) ? f.aim : body) * Math.min(1, dt * 11);
+    const v = views[i]; if (f.dead) return; const dir = facing(f), cast = f.cast && 1 - f.cast.t / f.cast.max, dash = f.dashT > 0 || f.strike > 0, onto = f.ground || (!playing && !game.time);
+    const nearDoor = v.warpT > 0 || game.links().some(([p]) => { const a = game.local(p, f.x, f.y); return a.d < 50 && a.d > -9 && Math.abs(a.o) < HALF; });
+    v.turn = ease(v.turn, dir, 20); v.head = ease(v.head, Math.atan2(Math.sin(f.aim), Math.abs(Math.cos(f.aim))), 24); v.air = ease(v.air, onto ? 0 : 1, 16);
+    v.stride = ease(v.stride, onto ? Math.min(1, Math.abs(f.vx) / 130) : 0, 14); v.run += f.vx * dir * dt * .075;
+    const pitch = dash ? clamp(Math.atan2(f.vy, Math.abs(f.vx) + 1) * (f.vx * dir < 0 ? -1 : 1), -1.2, 1.2) : onto ? f.vx * dir * .0005 : clamp(f.vy / 1500, -.4, .55) + f.vx * dir * .0004;
+    v.lean = ease(v.lean, pitch, dash ? 30 : 12); v.squash = ease(v.squash, 0, 11);
+    /* wings: tucked on the ground, a hard downstroke on each wingbeat, spread wide to glide */
+    v.beat = Math.max(0, v.beat - dt * 3.2); v.flap += dt * (onto ? 2.2 : f.glide ? 3 : 11);
+    const spread = f.cast || f.burst ? .12 : 0; v.fold = ease(v.fold, dash ? 1 : nearDoor ? .92 : onto ? .82 - spread * 4 : f.vy > 420 && !f.glide ? .7 : 0, 14);
+    const q = v.beat > 0 ? Math.sin((1 - v.beat) * Math.PI * 1.5 + .2) : onto ? .12 + Math.sin(v.flap) * .06 : f.glide ? .3 + Math.sin(v.flap) * .06 : .4 - Math.cos(v.flap) * .36; v.wing = ease(v.wing, clamp(q - spread, 0, 1), 26);
     v.charge = f.cast ? cast : ease(v.charge || 0, 0, 20); v.jaw = f.cast ? Math.max(v.jaw, .3 + cast * .7) : ease(v.jaw, 0, 6); v.kick = ease(v.kick, 0, 9); v.flash = Math.max(0, v.flash - dt * 7); v.warpT = Math.max(0, v.warpT - dt); v.shownHp = ease(v.shownHp, f.hp / f.kit.hp, 5);
-    const bx = f.x - Math.cos(v.body) * 20, by = f.y - Math.sin(v.body) * 20, ch = v.chain; ch[0] = [bx, by];
-    for (let n = 1; n < 10; n++) { const p = ch[n - 1], sway = v.body + Math.PI + Math.sin(clock * 4 - n * .55) * .1 * n; let q = ch[n] || [p[0] + Math.cos(sway) * 8, p[1] + Math.sin(sway) * 8];
-      q = [q[0] + Math.cos(sway) * dt * 60, q[1] + Math.sin(sway) * dt * 60]; const d = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1; ch[n] = [p[0] + (q[0] - p[0]) / d * 8, p[1] + (q[1] - p[1]) / d * 8]; }
-    if (dash || f.boost > 0) { v.trail.push({ x: f.x, y: f.y, body: v.body, t: .22 }); } v.trail.forEach(t => t.t -= dt); v.trail = v.trail.filter(t => t.t > 0);
+    const ch = v.chain, L = 8.4; ch[0] = [f.x - v.turn * 23 * Math.cos(v.lean), f.y + 1 - 23 * Math.sin(v.lean)];
+    for (let n = 1; n < 10; n++) { const p = ch[n - 1], curl = (n < 5 ? .22 : -.34) + Math.sin(clock * 3.4 - n * .6) * .05 * n, gx = -dir * Math.cos(curl), gy = Math.sin(curl); let w = ch[n] || [p[0] + gx * L, p[1] + gy * L];
+      w = [w[0] + gx * dt * 95, w[1] + gy * dt * 95]; const d = Math.hypot(w[0] - p[0], w[1] - p[1]) || 1; ch[n] = [p[0] + (w[0] - p[0]) / d * L, p[1] + (w[1] - p[1]) / d * L]; if (onto) ch[n][1] = Math.min(ch[n][1], f.y + 13); }
+    if (dash || (f.boost > 0 && !onto)) v.trail.push({ x: f.x, y: f.y, a: Math.atan2(f.vy, f.vx), t: .22 }); v.trail.forEach(t => t.t -= dt); v.trail = v.trail.filter(t => t.t > 0);
     if (Math.random() < dt * (f.charge >= 1 ? 34 : 9)) fx.push({ k: 'bit', x: f.x + (Math.random() - .5) * 40, y: f.y + (Math.random() - .5) * 40, vx: -f.vx * .1, vy: -30 - Math.random() * 40, col: hot(i), r: 2.4, life: 1, rate: 1.8 });
+    if (onto && v.stride > .8 && Math.random() < dt * 14) fx.push({ k: 'bit', x: f.x - dir * 12, y: f.y + 16, vx: -f.vx * .3, vy: -30 * Math.random(), col: '#7d8088', r: 3, life: 1, rate: 3 });
   });
   for (const s of game.shots) { (s.trail ||= []).push([s.x, s.y]); if (s.trail.length > 9) s.trail.shift(); }
-  for (const f of fx) { f.life -= dt * f.rate; if (f.vx !== undefined) { f.x += f.vx * dt; f.y += f.vy * dt; const k = 1 - Math.min(1, dt * (f.k === 'text' ? 1 : 3.4)); f.vx *= k; f.vy *= k; } }
+  for (const f of fx) { f.life -= dt * f.rate; if (f.vx !== undefined) { f.x += f.vx * dt; f.y += f.vy * dt; f.vy += (f.g || 0) * dt; const k = 1 - Math.min(1, dt * (f.k === 'text' ? 1 : 3.4)); f.vx *= k; f.vy *= k; } }
   fx = fx.filter(f => f.life > 0); if (fx.length > 700) fx.splice(0, fx.length - 700);
 }
 
 /* ---- drawing ---- */
 const seenBy = f => !playing || twoUp() || f.id === me || !game.hidden(f, game.fighters[me]);
-function figure(c, f, shadow) {
-  const v = views[f.id], id = f.kit.id;
-  const pose = { ...v, x: f.x, y: f.y, t: clock, power: f.charge >= 1 ? 1 : f.charge * .4, charge: v.charge || 0, alpha: c.globalAlpha };
-  if (shadow) { c.save(); c.translate(9, 17); c.globalAlpha = .34; c.fillStyle = '#000'; c.beginPath(); c.ellipse(f.x, f.y, 26, 20, 0, 0, TAU); c.fill(); const s = (1 - v.fold * .6) * 52; c.beginPath(); c.ellipse(f.x - Math.cos(v.body) * 6, f.y - Math.sin(v.body) * 6, 20, s, v.body, 0, TAU); c.fill(); c.restore(); return; }
-  Art.dragon(c, id, pose);
-}
+function figure(c, f) { const v = views[f.id]; Art.dragon(c, f.kit.id, { ...v, x: f.x, y: f.y, t: clock, power: f.charge >= 1 ? 1 : f.charge * .4, charge: v.charge || 0 }); }
 const front = (c, p) => { const [tx, ty] = tangent(p), F = 1500; c.beginPath(); c.moveTo(p.x + tx * F, p.y + ty * F); c.lineTo(p.x + (tx + p.nx) * F, p.y + (ty + p.ny) * F); c.lineTo(p.x + (p.nx - tx) * F, p.y + (p.ny - ty) * F); c.lineTo(p.x - tx * F, p.y - ty * F); c.clip(); };
 function drawFighter(c, f, links) {
   const v = views[f.id], k = SKIN[f.kit.id]; if (f.dead || !seenBy(f)) return;
   const inReeds = game.at(f.x, f.y) === '~';
-  for (const t of v.trail) { c.save(); c.globalAlpha = t.t * 1.6; c.globalCompositeOperation = 'lighter'; c.translate(t.x, t.y); c.rotate(t.body); poly(c, [[34, 0], [-6, 13], [-34, 0], [-6, -13]], k.hot); c.restore(); }
+  for (const t of v.trail) { c.save(); c.globalAlpha = t.t * 1.6; c.globalCompositeOperation = 'lighter'; c.translate(t.x, t.y); c.rotate(t.a); poly(c, [[34, 0], [-6, 13], [-34, 0], [-6, -13]], k.hot); c.restore(); }
   const link = links.find(([p]) => { const a = game.local(p, f.x, f.y); return a.d > -9 && a.d < (v.warpT > 0 ? 95 : 42) && Math.abs(a.o) < HALF - 14; });
   c.save(); if (inReeds) c.globalAlpha = .72; if (f.safe > 0 && f.strike <= 0) c.globalAlpha *= .55 + .3 * Math.sin(clock * 30);
-  if (link) { const [p, q] = link; c.save(); front(c, p); figure(c, f, true); figure(c, f); c.restore(); c.save(); front(c, q); c.transform(...portalMatrix(p, q)); figure(c, f); c.restore(); }
-  else { figure(c, f, true); figure(c, f); }
+  if (link) { const [p, q] = link; c.save(); front(c, p); figure(c, f); c.restore(); c.save(); front(c, q); c.transform(...portalMatrix(p, q)); figure(c, f); c.restore(); }
+  else { if (f.ground) { c.save(); c.globalAlpha *= .4; c.fillStyle = '#000'; c.beginPath(); c.ellipse(f.x, f.y + 18, 30, 4, 0, 0, TAU); c.fill(); c.restore(); } figure(c, f); }
   c.restore();
   if (f.strike > 0) for (let i = 0; i < 4; i++) { const a = Math.random() * TAU; zap(c, f.x, f.y, f.x + Math.cos(a) * 60, f.y + Math.sin(a) * 60, k.hot, 4); }
   if (f.kit.id === 'volt' && Math.random() < .12) zap(c, f.x - 20 + Math.random() * 40, f.y - 20 + Math.random() * 40, f.x - 20 + Math.random() * 40, f.y - 20 + Math.random() * 40, k.hot, 2, 5);
@@ -211,7 +209,7 @@ function beyond(c, p, q) {
   c.transform(...portalMatrix(q, p)); c.globalAlpha = .9; c.drawImage(snapC, 0, 0, W, H); c.restore();
 }
 function bars(c, f) {
-  if (f.dead || !seenBy(f)) return; const v = views[f.id], k = SKIN[f.kit.id], x = f.x - 30, y = f.y - 60, mine = playing && f.id === me, col = !playing ? k.hot : mine ? '#58e07a' : f.id === 1 && twoUp() ? '#ffb020' : '#ff4433';
+  if (f.dead || !seenBy(f)) return; const v = views[f.id], k = SKIN[f.kit.id], x = f.x - 30, y = f.y - 76, mine = playing && f.id === me, col = !playing ? k.hot : mine ? '#58e07a' : f.id === 1 && twoUp() ? '#ffb020' : '#ff4433';
   c.fillStyle = '#000c'; c.fillRect(x - 2, y - 2, 64, 11); c.fillStyle = '#fff'; c.fillRect(x, y, 60 * v.shownHp, 7); c.fillStyle = col; c.fillRect(x, y, 60 * f.hp / f.kit.hp, 7);
   if (!playing) return;
   if (!brains[f.id]) { for (let i = 0; i < 3; i++) { c.fillStyle = '#000c'; c.fillRect(x + i * 20.5, y + 10, 19, 5); c.fillStyle = k.hot; c.fillRect(x + i * 20.5 + 1, y + 11, 17 * (i < f.ammo ? 1 : i === f.ammo ? f.load / f.kit.reload : 0), 3); }
@@ -224,7 +222,7 @@ function hud(c) {
   const fs = game.fighters;
   if (game.mode === 'duel') fs.forEach((f, i) => { const m = i ? 1 : -1, x = W / 2 + m * 60; label(c, called(f), x + m * 84, 33, 26, hot(i), i ? 'left' : 'right'); for (let n = 0; n < game.goal; n++) { const px = x + m * n * 24; poly(c, [[px, 12], [px + 9, 23], [px, 34], [px - 9, 23]], n < f.wins ? hot(i) : '#0b0c0e', '#8b8f99', 2); } });
   else fs.forEach((f, i) => { const x = W / 2 + (i - (fs.length - 1) / 2) * 150; label(c, `${net && i === me ? 'You' : called(f)} ${f.kos}/${game.goal}`, x, 32, 22, hot(i)); });
-  if (game.mode === 'duel') label(c, Math.max(0, Math.ceil(40 - game.time)) || 'Storm', W / 2, 33, 24, '#fff');
+  if (game.mode === 'duel') label(c, Math.max(0, Math.ceil(40 - game.time)) || 'Lava', W / 2, 33, 24, '#fff');
   if (coarse) return;
   fs.forEach((f, i) => { if (brains[i] || (net && game.mode === 'brawl' && i !== me)) return; const left = i === me, k = SKIN[f.kit.id];
     [['Portal', 1 - f.portalCd / PORTAL_CD], ['Dash', 1 - f.dashCd / DASH_CD], [f.kit.supName, f.charge]].forEach(([n, q], j) => { const w = 122, x = left ? 14 + j * 130 : W - 14 - 122 - (2 - j) * 130, y = H - 34, full = q >= 1;
@@ -242,21 +240,20 @@ function draw() {
   const c = ctx, links = game.links(); c.setTransform(scale, 0, 0, scale, 0, 0); c.globalAlpha = 1;
   if (shake > .3) c.translate((Math.random() - .5) * shake, (Math.random() - .5) * shake);
   c.drawImage(floorC, 0, 0, W, H);
-  for (const [x, y, r] of marks) { c.globalAlpha = .5; for (let i = 0; i < 9; i++) { const a = i * .7 + x, l = r * (.6 + Art.noise(i, x)); poly(c, [[x + Math.cos(a - .16) * 14, y + Math.sin(a - .16) * 14], [x + Math.cos(a) * l, y + Math.sin(a) * l], [x + Math.cos(a + .16) * 14, y + Math.sin(a + .16) * 14]], '#0a0a0b'); } disc(c, x, y, r * .45, '#0a0a0b'); c.globalAlpha = 1; }
-  Art.lava(c, game, clock); for (const z of game.zones) Art.zone(c, z, game.fighters[z.owner].kit.id, clock);
+  for (const z of game.zones) Art.zone(c, z, game.fighters[z.owner].kit.id, clock);
   aimGuide(c);
-  for (let y = 0; y < ROWS; y++) {
-    c.drawImage(rows[y][0], 0, y * T - LIFT - 12, W, T + LIFT + 12);
-    for (const f of game.fighters) if (clamp(Math.floor(f.y / T), 0, ROWS - 1) === y && !links.some(([p]) => { const a = game.local(p, f.x, f.y); return a.d < 95 && a.d > -9 && Math.abs(a.o) < HALF; })) drawFighter(c, f, links);
-    for (let x = 0; x < COLS; x++) if (game.tile(x, y) === '~') Art.reeds(c, x, y, clock, game.fighters.some(f => !f.dead && seenBy(f) && Math.abs(f.x - (x + .5) * T) < 44 && Math.abs(f.y - (y + .5) * T) < 44) ? 1 : 0);
-  }
+  const door = f => links.some(([p]) => { const a = game.local(p, f.x, f.y); return a.d < 95 && a.d > -9 && Math.abs(a.o) < HALF; });
+  for (const f of game.fighters) if (!door(f)) drawFighter(c, f, links);
+  Art.lava(c, game, clock);
+  for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) if (game.tile(x, y) === '~') Art.reeds(c, x, y, clock, game.fighters.some(f => !f.dead && seenBy(f) && Math.abs(f.x - (x + .5) * T) < 44 && Math.abs(f.y - (y + .5) * T) < 44) ? 1 : 0);
   for (const s of game.shots) { const k = SKIN[game.fighters[s.owner].kit.id]; if (s.trail) { c.save(); c.globalCompositeOperation = 'lighter'; c.lineCap = 'round'; s.trail.forEach((p, i) => { if (i) { c.globalAlpha = i / s.trail.length * .5; line(c, [s.trail[i - 1], p], k.hot, s.size * 1.3 * i / s.trail.length); } }); c.restore(); } Art.shot(c, s, game.fighters[s.owner].kit.id, clock); }
   if (links.length) { snapX.setTransform(1, 0, 0, 1, 0, 0); snapX.drawImage(cv, 0, 0); }
   for (const [p, q] of links) beyond(c, p, q);
   for (const f of game.fighters) f.portals.forEach(p => p && Art.portal(c, p, f.kit.id, clock - (p.seen ??= clock), f.portals[0] && f.portals[1], clock));
-  for (const f of game.fighters) if (links.some(([p]) => { const a = game.local(p, f.x, f.y); return a.d < 95 && a.d > -9 && Math.abs(a.o) < HALF; })) drawFighter(c, f, links);
+  for (const f of game.fighters) if (door(f)) drawFighter(c, f, links);
   for (const b of game.bolts) Art.portalBolt(c, b, game.fighters[b.owner].kit.id, clock);
-  if (game.inset > 0) { const i = game.inset, j = i * .62; c.save(); c.beginPath(); c.rect(0, 0, W, H); c.rect(i, j, W - 2 * i, H - 2 * j); c.fillStyle = '#5a1008a8'; c.fill('evenodd'); c.setLineDash([16, 10]); c.lineDashOffset = -clock * 60; c.strokeStyle = '#ff4a1c'; c.lineWidth = 4; c.strokeRect(i, j, W - 2 * i, H - 2 * j); c.restore(); }
+  if (game.inset > 0) Art.pool(c, 0, H - game.inset, W, game.inset, clock, .62);
+  else if (game.mode === 'duel' && game.time > 35 && playing) { c.globalAlpha = .5 + .5 * Math.sin(clock * 12); label(c, 'Lava is rising', W / 2, H - 60, 30, '#ff7a22'); c.globalAlpha = 1; }
   for (const f of fx) {
     const q = 1 - f.life; c.globalAlpha = Math.min(1, f.life * 1.5);
     if (f.k === 'bit') { if (f.shard) { c.save(); c.translate(f.x, f.y); c.rotate(f.r * 9 + clock * 9 * f.life); poly(c, [[f.r * 1.4, 0], [-f.r, f.r * .8], [-f.r * .5, -f.r]], f.col); c.restore(); } else { const l = .035; line(c, [[f.x, f.y], [f.x - f.vx * l, f.y - f.vy * l - .1]], f.col, f.r * f.life * 1.6); } }
@@ -284,9 +281,10 @@ function refresh() {
 $('picks').onclick = e => { const b = e.target.closest('.pick'); if (!b) return; if (pick.foe === 'net') pick.a = +b.dataset.i; else pick[choosing] = +b.dataset.i; choosing = pick.foe === 'net' ? 'a' : choosing === 'a' ? 'b' : 'a'; refresh(); };
 for (const n of ['mode', 'foe', 'level']) $(n).onclick = e => { if (e.target.dataset.v) { pick[n] = e.target.dataset.v; refresh(); } };
 function portraits() {
-  faces.forEach((c, i) => { const id = DRAGONS[i].id, k = SKIN[id], on = pick.a === i || (pick.b === i && pick.foe !== 'net'), t = clock + i; c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, 500, 400); c.translate(250, 215); c.scale(3.1, 3.1); glow(c, 0, 0, 78, k.hot, .35);
-    const a = -Math.PI / 2 + Math.sin(t * .8) * .12, ch = []; let x = -Math.cos(a) * 20, y = -Math.sin(a) * 20, d = a + Math.PI; for (let n = 0; n < 9; n++) { ch.push([x, y]); d += Math.sin(t * 2.2 - n * .6) * .28; x += Math.cos(d) * 6; y += Math.sin(d) * 6; }
-    c.globalAlpha = 1; Art.dragon(c, id, { x: 0, y: 0, body: a, head: a + Math.sin(t * 1.3) * .45, flap: t * 3, fold: 0, chain: ch, jaw: on ? .5 + .5 * Math.sin(t * 3) : 0, charge: on ? .3 : 0, kick: 0, flash: 0, power: on ? 1 : .3, t }); });
+  faces.forEach((c, i) => { const id = DRAGONS[i].id, k = SKIN[id], on = pick.a === i || (pick.b === i && pick.foe !== 'net'), t = clock + i; c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, 500, 400); c.translate(262, 268); c.scale(3.15, 3.15); glow(c, 0, -20, 78, k.hot, .35);
+    const ch = []; let x = -24, y = 1, d = Math.PI - .15; for (let n = 0; n < 9; n++) { ch.push([x, y]); d += (n < 4 ? -.05 : .27) + Math.sin(t * 2.2 - n * .6) * .07; x += Math.cos(d) * 8; y += Math.sin(d) * 8; }
+    c.globalAlpha = 1; Art.dragon(c, id, { x: 0, y: 0, turn: 1, lean: -.12, head: -.12 + Math.sin(t * 1.3) * .22, wing: .1 + .1 * Math.sin(t * 1.7), fold: on ? 0 : .3, run: 1, stride: 0, air: 0, squash: 0, chain: ch, jaw: on ? .5 + .5 * Math.sin(t * 3) : 0, charge: 0, kick: 0, flash: 0, power: on ? 1 : .3, t });
+ });
 }
 function menu() { hangUp(); playing = false; $('menu').hidden = false; $('top').hidden = $('card').hidden = true; $('touch').hidden = true; newMatch(true); game.countdown = 0; refresh(); }
 function begin() { wake(); if (net) return rematch(); if (pick.foe === 'net') return seek(); newMatch(false); enter(); }

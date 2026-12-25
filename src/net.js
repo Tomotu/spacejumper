@@ -3,8 +3,8 @@
    instant, and rewinds onto each state that arrives. Any message may be lost: the next replaces it. */
 (function (root) {
 const SJ = typeof module !== 'undefined' ? require('./core.js') : root.SJ;
-const { STEP } = SJ, HOLD = 6, MAX_REPLAY = 48, BTN = ['atk', 'portal', 'sup', 'dash'], KINDS = ['flame', 'lance', 'bolt', 'scythe', 'meteor'], TYPES = ['atk', 'portal', 'sup'];
-const NUM = ['x', 'y', 'vx', 'vy', 'aim', 'face', 'hp', 'ammo', 'load', 'charge', 'respawn', 'dashT', 'dashCd', 'portalCd', 'slow', 'boost', 'safe', 'calm', 'shown', 'strike', 'burn', 'next', 'wins', 'kos', 'warps'];
+const { STEP } = SJ, HOLD = 6, MAX_REPLAY = 48, BTN = ['atk', 'portal', 'sup', 'dash', 'jump'], KINDS = ['flame', 'lance', 'bolt', 'scythe', 'meteor'], TYPES = ['atk', 'portal', 'sup'];
+const NUM = ['x', 'y', 'vx', 'vy', 'aim', 'face', 'hp', 'ammo', 'load', 'charge', 'respawn', 'dashT', 'dashCd', 'portalCd', 'slow', 'boost', 'safe', 'calm', 'shown', 'strike', 'burn', 'next', 'wins', 'kos', 'warps', 'ground', 'coyote', 'buf', 'flaps', 'held', 'rise'];
 const r2 = v => Math.round((v || 0) * 100) / 100, r0 = v => Math.round((v || 0) * 10) / 10, num = (v, d = 0) => Number.isFinite(v) ? v : d;
 
 /* ---- the whole fight as a short list of numbers ---- */
@@ -22,7 +22,7 @@ function pack(g) {
 function unpack(g, d) {
   const [round, time, countdown, ending, over, done, sid] = d.s;
   Object.assign(g, { round, time, countdown, ending, over: over >= 0 ? g.fighters[over] : null, done: !!done, sid });
-  g.inset = g.mode === 'duel' && time > 40 ? Math.min(540, SJ.T + (time - 40) * 13) : 0;
+  g.inset = g.mode === 'duel' ? SJ.flood(time) : 0;
   d.f.forEach(([n, dead, cast, burst, struck, portals], i) => {
     const f = g.fighters[i]; if (!f) return;
     NUM.forEach((k, j) => { f[k] = num(n[j]); }); f.dead = !!dead;
@@ -47,7 +47,7 @@ const unpackEvent = (g, e) => { const o = {}; for (const k in e) { const v = e[k
 
 /* A press is counted, and held for a few steps, so a quick tap survives lost messages. */
 class Presses {
-  constructor() { this.n = [0, 0, 0, 0]; this.was = [false, false, false, false]; this.left = [0, 0, 0, 0]; }
+  constructor() { this.n = BTN.map(() => 0); this.was = BTN.map(() => false); this.left = BTN.map(() => 0); }
   read(c) { BTN.forEach((k, i) => { const on = !!c[k]; if (on && !this.was[i]) { this.n[i]++; this.left[i] = HOLD; } this.was[i] = on; }); }
   apply(c) { const o = { ...c }; BTN.forEach((k, i) => { if (this.left[i] > 0) { o[k] = true; this.left[i]--; } }); return o; }
 }
@@ -68,7 +68,7 @@ class Host {
   /* everything that happened goes out for half a second, so the guest sees it even if some are lost */
   note(events) { for (const e of events) if (!(e.type === 'warp' && !e.fighter)) this.log.push([++this.evN, this.clock, packEvent(e)]); this.log = this.log.filter(e => this.clock - e[1] < .5); }
   state() {
-    const d = { q: ++this.seq, k: this.g.fighters.map((_, i) => { const f = this.far[i]; return f ? [f.t, f.age, f.p.n] : 0; }), m: this.g.fighters.map((_, i) => { const m = this.ins[i] || idle(); return [r2(m.mx), r2(m.my), r2(num(m.aim))]; }), ...pack(this.g), e: this.log.map(e => [e[0], e[2]]) };
+    const d = { q: ++this.seq, k: this.g.fighters.map((_, i) => { const f = this.far[i]; return f ? [f.t, f.age, f.p.n] : 0; }), m: this.g.fighters.map((_, i) => { const m = this.ins[i] || idle(); return [r2(m.mx), r2(m.my), r2(num(m.aim)), m.jump ? 1 : 0]; }), ...pack(this.g), e: this.log.map(e => [e[0], e[2]]) };
     while (d.e.length && JSON.stringify(d).length > 3700) d.e.shift(); while (d.h.length && JSON.stringify(d).length > 3700) d.h.shift();
     return d;
   }
@@ -86,8 +86,8 @@ class Guest {
   /* Returns the events not seen before. */
   receive(d) {
     if (!d || !(d.q > this.q) || !Array.isArray(d.f) || d.f.length !== this.g.fighters.length) return [];
-    this.q = d.q; this.got = true; const g = this.g, keep = g.events; g.events = []; unpack(g, d); this.foes = d.m.map(m => ({ mx: num(m[0]), my: num(m[1]), aim: num(m[2]), dist: 260 }));
-    const [at, age, seen] = d.k[this.id] || [-1, 0, [0, 0, 0, 0]];
+    this.q = d.q; this.got = true; const g = this.g, keep = g.events; g.events = []; unpack(g, d); this.foes = d.m.map(m => ({ mx: num(m[0]), my: num(m[1]), aim: num(m[2]), dist: 260, jump: !!m[3] }));
+    const [at, age, seen] = d.k[this.id] || [-1, 0, []];
     this.pulses = this.pulses.filter(p => p.n > num(seen[p.i]) && this.tick - p.tick < 120);
     const from = Math.max(at >= 0 ? at + age : this.tick, this.tick - MAX_REPLAY), late = this.pulses.filter(p => p.tick < from);
     for (let t = from, k = 0; t < this.tick; t++, k++) { const input = { ...this.hist[t % 128] }; if (k < HOLD) for (const p of late) input[BTN[p.i]] = true; this.sim(input); }
@@ -96,7 +96,7 @@ class Guest {
     return fresh.map(e => unpackEvent(g, e[1]));
   }
   /* The guest shows its own moves at once and takes everything else from the host. */
-  static own(e, id = 1) { return ['cast', 'fire', 'dash'].includes(e.type) && e.f && e.f.id === id; }
+  static own(e, id = 1) { return ['cast', 'fire', 'dash', 'jump', 'flap', 'land'].includes(e.type) && e.f && e.f.id === id; }
 }
 
 /* ---- finding someone: everybody waiting is in the lobby; the higher id asks the lowest one free ---- */

@@ -1,4 +1,4 @@
-/* All the drawing, seen from above. Canvas paths only, no image files. */
+/* All the drawing, seen from the side. Canvas paths only, no image files. */
 (function () {
 const { T, COLS, ROWS, HALF, tangent } = SJ, W = COLS * T, H = ROWS * T, TAU = Math.PI * 2;
 /* scale: armour, edge: lit rim, hot: element colour, core: white-hot centre, web: wing membrane */
@@ -32,111 +32,130 @@ function zap(c, x0, y0, x1, y1, col, w, amp = 9) {
   c.lineJoin = 'miter'; line(c, pts, col, w); line(c, pts, '#fff', w * .4);
 }
 
-/* ---- the dragon ----
-   s: x,y, body (heading), head (aim), flap (phase), fold 0..1, chain (tail points), jaw 0..1,
-      charge 0..1 (wind-up), kick 0..1 (recoil), flash 0..1, power 0..1 (super), t */
+/* ---- the dragon, facing right ----
+   s: x,y, turn (-1..1, facing), lean, head (aim, measured from straight ahead), wing (0 up .. 1 down), fold 0..1,
+      run (stride phase), stride 0..1, air 0..1, squash, chain (tail points), jaw, charge, kick, flash, power 0..1, t */
+const mix = (a, b, k) => a + (b - a) * k, blend = (P, Q, k) => P.map((p, i) => [mix(p[0], Q[i][0], k), mix(p[1], Q[i][1], k)]);
+/* root, wrist, three finger tips and the trailing root */
+const WING = { up: [[7,-8], [17,-39], [-2,-74], [-31,-66], [-50,-43], [-13,-5]], down: [[7,-8], [19,13], [2,42], [-24,37], [-43,19], [-13,-3]], fold: [[7,-8], [5,-29], [-19,-37], [-34,-25], [-41,-12], [-13,-3]] };
+function wing(c, k, s, hurt, far) {
+  const [root, wrist, a, b, d, end] = blend(blend(WING.up, WING.down, far ? Math.min(1, s.wing * .9 + .06) : s.wing), WING.fold, s.fold);
+  c.save(); if (far) c.translate(9, -3);
+  const g = c.createLinearGradient(root[0], root[1], b[0], b[1]); g.addColorStop(0, hurt ? '#fff' : k.web2); g.addColorStop(1, hurt ? '#fff' : far ? k.web2 : k.web);
+  const sag = (p, q, m) => [mix((p[0] + q[0]) / 2, wrist[0], m), mix((p[1] + q[1]) / 2, wrist[1], m), ...q];
+  poly(c, [root, wrist, sag(wrist, a, .05), sag(a, b, .3), sag(b, d, .3), sag(d, end, .22)], g, far ? null : k.scale, 1);
+  c.lineCap = 'round'; const bone = hurt ? '#fff' : k.scale, rim = hurt ? '#fff' : k.edge;
+  for (const t of [a, b, d]) { line(c, [wrist, t], bone, 3.6); if (!far) line(c, [wrist, t], rim, 1.3); }
+  line(c, [root, wrist], bone, 8.5); if (!far) line(c, [root, wrist], rim, 2.6);
+  const dx = wrist[0] - root[0], dy = wrist[1] - root[1], l = Math.hypot(dx, dy) || 1, u = dx / l, v = dy / l;
+  poly(c, [[wrist[0] - v * 4, wrist[1] + u * 4], [wrist[0] + u * 14 + 5, wrist[1] + v * 14], [wrist[0] + v * 4, wrist[1] - u * 4]], k.bone);
+  if (!far) { c.save(); c.globalAlpha *= .3 + .7 * s.power; for (const t of [a, b, d]) glow(c, t[0], t[1], 7, k.hot); c.restore(); }
+  c.restore();
+}
+/* hip, stride phase: the foot circles while running and tucks under in the air */
+function leg(c, k, hx, hy, phase, s, hurt, far, front) {
+  const run = s.stride, fx = mix(mix(hx + (front ? 3 : -1), hx + Math.cos(phase) * 13, run), hx + (front ? 5 : -11), s.air), fy = mix(17 - Math.max(0, -Math.sin(phase)) * 9 * run, front ? 11 : 13, s.air);
+  const kx = (hx + fx) / 2 + (front ? -4 : 6) * (1 + s.air * .4), ky = (hy + fy) / 2 - 1, fill = hurt ? '#fff' : far ? k.web2 : k.scale;
+  poly(c, [[hx - 6, hy - 4], [hx + 7, hy - 3], [kx + 4, ky], [fx + 3, fy - 3], [fx - 2, fy - 3], [kx - 4, ky + 1]], fill, far || hurt ? null : k.edge, 1.1);
+  for (const n of [0, 1, 2]) poly(c, [[fx - 3 + n * 3, fy - 4], [fx + 3 + n * 3, fy], [fx - 3 + n * 3, fy]], k.bone);
+}
+const HORNS = { cinder: [[[-4,-7],[-14,-17],[-31,-18],[-17,-10],[-9,-3]], [[4,-9],[-2,-18],[-13,-23],[-4,-13],[-3,-8]]], rime: [[[-5,-6],[-22,-10],[-40,-8],[-22,-4],[-9,-1]], [[2,-9],[-12,-18],[-30,-23],[-10,-12],[-5,-7]], [[8,-8],[4,-14],[-3,-19],[2,-10],[3,-8]]],
+  volt: [[[-3,-8],[-10,-20],[-4,-24],[-15,-37],[-12,-22],[-17,-18],[-9,-5]], [[6,-9],[6,-17],[12,-20],[7,-29],[3,-17],[0,-9]]], grave: [[[-3,-8],[-16,-14],[-23,-27],[-13,-36],[-16,-26],[-9,-16],[2,-10]], [[-7,-3],[-19,-3],[-29,-11],[-19,3],[-7,3]]] };
+
 function dragon(c, id, s) {
-  const k = SKIN[id], hurt = s.flash > .4, scale = hurt ? '#fff' : k.scale, edge = hurt ? '#fff' : k.edge, hot = hurt ? '#fff' : k.hot;
-  const pulse = .55 + .45 * Math.sin(s.t * 5), lit = .35 + .65 * s.power * pulse;
-  /* tail: tapering armour plates with spikes, ending in a blade */
-  const ch = s.chain, n = ch.length;
+  const k = SKIN[id], hurt = s.flash > .4, scale = hurt ? '#fff' : k.scale, edge = hurt ? '#fff' : k.edge, hot = hurt ? '#fff' : k.hot, base = c.globalAlpha;
+  const pulse = .55 + .45 * Math.sin(s.t * 5), lit = .35 + .65 * s.power * pulse, face = Math.abs(s.turn) < .2 ? (s.turn < 0 ? -.2 : .2) : s.turn;
+  const ch = s.chain, n = ch.length;                            // tail: tapering plates with spikes on top, ending in a blade
   for (let i = n - 2; i >= 0; i--) {
-    const [x, y] = ch[i], [x2, y2] = ch[i + 1], a = Math.atan2(y - y2, x - x2), r = 8.5 * (1 - i / n) + 1.6;
+    const [x, y] = ch[i], [x2, y2] = ch[i + 1], a = Math.atan2(y - y2, x - x2), r = 8.5 * (1 - i / n) + 1.8, m = Math.cos(a) >= 0 ? -1 : 1;
     c.save(); c.translate(x, y); c.rotate(a);
-    if (i === n - 2) poly(c, [[2, 0], [-6, 8], [-24, 0], [-6, -8]], hot, scale, 2);
+    if (i === n - 2) { poly(c, [[4, 0], [-5, 9], [-26, 1], [-6, -9]], hot, scale, 2); }
     else {
-      if (i % 2 === 0) for (const m of [1, -1]) poly(c, [[3, m * r * .6], [-7, m * (r + 6)], [-4, m * r * .4]], k.bone);
-      poly(c, [[7, -r * .8], [9, 0], [7, r * .8], [-4, r], [-7, 0], [-4, -r]], scale, edge, 1.2);
-      c.globalAlpha *= lit; disc(c, 0, 0, r * .28, hot); 
+      if (i % 2 === 0) poly(c, [[4, m * r * .6], [-9, m * (r + 8)], [-5, m * r * .4]], k.bone);
+      poly(c, [[7, -r * .8], [9, 0], [7, r * .8], [-4, r], [-7, 0], [-4, -r]], scale, edge, 1.2); c.globalAlpha = base * lit; disc(c, 0, 0, r * .26, hot); c.globalAlpha = base;
     }
     c.restore();
   }
-  c.save(); c.translate(s.x - Math.cos(s.head) * s.kick * 9, s.y - Math.sin(s.head) * s.kick * 9); c.rotate(s.body);
-  /* wings: three clawed fingers, membrane torn along the trailing edge */
-  const beat = Math.sin(s.flap), open = (1 - s.fold * .62) * (.86 + .14 * beat + s.charge * .16), back = s.fold * 26 + beat * 4 - s.charge * 12;
-  for (const m of [1, -1]) {
-    const P = (x, y) => [x - back * Math.abs(y) / 46, m * (7 + (y - 7) * open)];
-    const wrist = P(22, 36), tips = [P(6, 66), P(-20, 58), P(-36, 38)], root = P(-15, 8);
-    const g = c.createLinearGradient(0, 0, 0, m * 60); g.addColorStop(0, hurt ? '#fff' : k.web2); g.addColorStop(1, hurt ? '#fff' : k.web);
-    const mid = (a, b, d) => [(a[0] + b[0]) / 2 + d, (a[1] + b[1]) / 2 * .86];
-    poly(c, [P(8, 8), wrist, [...mid(wrist, tips[0], 4), ...tips[0]], [...mid(tips[0], tips[1], 10), ...tips[1]], [...mid(tips[1], tips[2], 11), ...tips[2]], [...mid(tips[2], root, 9), ...root]], g);
-    c.lineCap = 'round';
-    for (const t of tips) { line(c, [wrist, t], scale, 3.4); line(c, [wrist, t], edge, 1.2); }
-    line(c, [P(6, 7), wrist], scale, 8); line(c, [P(7, 7), wrist], edge, 2.4);
-    poly(c, [[wrist[0] - 3, wrist[1] - m * 3], [wrist[0] + 13, wrist[1] + m * 5], [wrist[0] + 1, wrist[1] + m * 4]], k.bone);
-    c.globalAlpha *= lit * .8; for (const t of tips) disc(c, t[0], t[1], 2.2, hot); c.globalAlpha = s.alpha ?? 1;
-  }
-  /* body: overlapping plates down the spine, element burning in the seams */
-  for (const m of [1, -1]) { poly(c, [[-9, m * 8], [-17, m * 17], [-23, m * 15], [-17, m * 7]], scale, edge, 1); poly(c, [[9, m * 9], [18, m * 17], [23, m * 14], [15, m * 6]], scale, edge, 1); }
-  poly(c, [[17, -6], [22, 0, 17, 6], [6, 14, -8, 11], [-20, 7, -22, 0], [-20, -7, -8, -11], [6, -14, 17, -6]], scale, edge, 1.6);
-  for (let i = 0; i < 5; i++) {
-    const x = 11 - i * 7.5, r = 7.6 - Math.abs(i - 1.4) * 1.1;
-    c.globalAlpha = (s.alpha ?? 1) * (.45 + lit * .55); line(c, [[x - 2, -r], [x - 5, 0], [x - 2, r]], hot, 1.7); c.globalAlpha = s.alpha ?? 1;
-    poly(c, [[x + 4, 0], [x - 3, -3.2], [x - 9, 0], [x - 3, 3.2]], k.bone, scale, .8);
-  }
-  /* neck and head turn to the target */
-  const da = SJ.clamp(SJ.turn(s.body, s.head), -1.25, 1.25);
-  c.translate(13, 0); c.rotate(da * .5);
-  poly(c, [[-4, -7], [12, -5.5], [12, 5.5], [-4, 7]], scale, edge, 1.2);
-  c.translate(11 - s.charge * 6 + s.kick * 5, 0); c.rotate(da * .5);
-  const j = s.jaw * .42;
-  if (s.jaw > .05) glow(c, 20, 0, 10 + 16 * s.jaw, k.hot, s.jaw);
-  for (const m of [1, -1]) {                                    // split lower jaw
-    c.save(); c.translate(3, m * 4); c.rotate(m * j);
-    poly(c, [[-2, -m * 1], [4, m * 5], [23, m * .5], [21, -m * 2.2]], scale, edge, 1);
-    for (const x of [9, 14, 19]) poly(c, [[x, 0], [x + 2, -m * 4], [x + 3.4, 0]], k.bone);
-    c.restore();
-  }
-  const horns = { cinder: [[-2, 6, -24, 17, -20, 8], [4, 8, -9, 19, -4, 8]], rime: [[-3, 4, -30, 9, -20, 3], [1, 8, -20, 22, -8, 8], [6, 8, 0, 19, 1, 8]],
-    volt: [[-2, 6, -18, 22, -10, 9], [3, 8, 14, 21, -1, 10]], grave: [[-3, 7, -16, 25, -17, 10], [-20, 14, 2, 31, -14, 21]] }[id];
-  for (const m of [1, -1]) for (const [x, y, tx, ty, bx, by] of horns) poly(c, [[x, m * y], [(x + tx) / 2 + 3, m * (ty + 1), tx, m * ty], [bx, m * by * .8, x - 6, m * y * .5]], k.bone, scale, 1);
-  poly(c, [[24, 0], [20, -3.5], [9, -5], [3, -9.5], [-7, -7], [-10, 0], [-7, 7], [3, 9.5], [9, 5], [20, 3.5]], id === 'grave' && !hurt ? k.bone : scale, edge, 1.5);
-  poly(c, [[17, 0], [3, -3], [-9, 0], [3, 3]], edge);
-  for (const m of [1, -1]) {
-    poly(c, [[10, m * 3.4], [2, m * 7.6], [3, m * 3.6]], hot); poly(c, [[8, m * 4], [4, m * 5.8], [4, m * 4.2]], k.core); disc(c, 20.5, m * 1.5, .9, '#000');
-  }
-  glow(c, 5, 5.5, 8, k.hot, .75); glow(c, 5, -5.5, 8, k.hot, .75);
+  c.save(); c.translate(s.x, s.y); c.scale(face, 1); c.translate(0, 17); c.scale(1 + s.squash * .16, 1 - s.squash * .22); c.translate(0, -17);
+  c.save(); c.rotate(s.lean); c.translate(-Math.cos(s.head) * s.kick * 8, -Math.sin(s.head) * s.kick * 5 - s.charge * 2);
+  wing(c, k, s, hurt, true);
+  c.restore();
+  const bob = s.stride * Math.sin(s.run * 2) * 1.6, legs = far => { const o = far ? 1.4 : 0, f = far ? 4 : 0; leg(c, k, -13 + f, 4, s.run + Math.PI + o, s, hurt, far, false); leg(c, k, 11 + f, 4, s.run + o, s, hurt, far, true); };
+  c.save(); c.rotate(s.lean * s.air); legs(true); c.restore();
+  c.save(); c.rotate(s.lean); c.translate(-Math.cos(s.head) * s.kick * 8, bob - Math.sin(s.head) * s.kick * 5 - s.charge * 2);
+  /* body: deep chest, narrow waist, spine of bone blades, element burning between the ribs */
+  for (let i = 0; i < 5; i++) { const x = 13 - i * 8, h = 9 - Math.abs(i - 1) * 1.4; poly(c, [[x + 4, -9 + i * .9], [x - 7, -9 - h + i * .9], [x - 4, -7 + i * .9]], k.bone, scale, .8); }
+  poly(c, [[20, -10], [22, 2, 15, 9], [6, 12, -4, 8], [-12, 5, -20, 8], [-27, 6, -25, -2], [-20, -9, -6, -10], [8, -14, 20, -10]], scale, edge, 1.6);
+  poly(c, [[18, -3], [17, 5, 12, 8], [4, 10, -3, 7], [-1, 4, 5, 3], [12, 1, 18, -3]], hurt ? '#fff' : k.web2);
+  for (let i = 0; i < 4; i++) { const x = 13 - i * 7.5; c.globalAlpha = base * (.4 + lit * .6); line(c, [[x + 2, -5], [x - 2, 0], [x, 5]], hot, 1.9); } c.globalAlpha = base;
+  for (const [x, y] of [[4, -8], [-5, -7], [-14, -5]]) poly(c, [[x + 7, y + 1], [x, y - 3], [x - 5, y + 1], [x, y + 5]], edge, scale, 1);
+  c.restore();
+  c.save(); c.rotate(s.lean * s.air); legs(false); c.restore();
+  c.save(); c.rotate(s.lean); c.translate(-Math.cos(s.head) * s.kick * 8, bob - Math.sin(s.head) * s.kick * 5 - s.charge * 2);
+  /* neck and head follow the aim */
+  const h = SJ.clamp(s.head - s.lean, -1.35, 1.35), pull = s.charge * 8 - s.kick * 5, hx = 27 + Math.cos(h) * 5 - Math.cos(h) * pull, hy = -18 + Math.sin(h) * 13 - Math.sin(h) * pull;
+  const nx = [15, -4], mid = [mix(15, hx, .55) + 5, mix(-4, hy, .5) + 3];
+  for (const t of [.25, .55, .85]) { const x = mix(nx[0], hx, t) - 3, y = mix(nx[1] - 5, hy - 4, t); poly(c, [[x + 4, y], [x - 9, y - 9], [x - 3, y + 3]], k.bone, scale, .8); }
+  c.lineCap = 'round'; for (const [w, col] of [[15, edge], [12.5, scale]]) { c.beginPath(); c.moveTo(...nx); c.quadraticCurveTo(...mid, hx - 3, hy); c.strokeStyle = col; c.lineWidth = w; c.stroke(); }
+  c.globalAlpha = base * (.35 + lit * .65); c.beginPath(); c.moveTo(nx[0] + 3, nx[1] + 4); c.quadraticCurveTo(mid[0] + 1, mid[1] + 3, hx - 2, hy + 3); c.strokeStyle = hot; c.lineWidth = 1.8; c.stroke(); c.globalAlpha = base;
+  c.translate(hx, hy); c.rotate(h); c.scale(1.12, 1.12);
+  if (s.jaw > .05) glow(c, 19, 2, 9 + 18 * s.jaw, k.hot, s.jaw);
+  const skull = id === 'grave' && !hurt ? k.bone : scale;
+  c.save(); c.translate(-3, 2); c.rotate(s.jaw * .62); poly(c, [[-3, -1], [2, 6], [13, 6], [25, 2], [24, -.5], [6, 1]], skull, edge, 1.1); for (const x of [10, 15, 20]) poly(c, [[x, 1], [x + 1.8, -4], [x + 3.6, .8]], k.bone, '#111', .5); c.restore();
+  for (const pts of HORNS[id]) poly(c, pts, k.bone, scale, 1);
+  poly(c, [[-10, -4], [-6, -9], [4, -10], [9, -6], [21, -4], [26, 0], [25, 3], [13, 2.5], [2, 4], [-8, 5]], skull, edge, 1.3);
+  for (const x of [12, 17, 22]) poly(c, [[x, 2], [x + 1.6, 7], [x + 3.4, 2]], k.bone, '#111', .5);
+  poly(c, [[10, -6], [3, -8.5], [-3, -7], [2, -5]], edge); disc(c, 22.5, -1.4, 1, '#000');
+  poly(c, [[9, -3.4], [0, -6.6], [2, -2]], hot); poly(c, [[6.5, -3.6], [2.6, -5], [3.4, -3]], k.core); glow(c, 4, -4, 10, k.hot, .85);
+  c.restore();
+  c.save(); c.rotate(s.lean); c.translate(-Math.cos(s.head) * s.kick * 8, bob - Math.sin(s.head) * s.kick * 5 - s.charge * 2); wing(c, k, s, hurt, false); c.restore();
   c.restore();
 }
 
-/* ---- arena, painted once ---- */
-function floor(c, g) {
-  c.fillStyle = '#24262b'; c.fillRect(0, 0, W, H);
-  for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
-    const n = noise(x, y); c.fillStyle = ['#26282e', '#2a2c32', '#222429', '#2d2e33'][n * 4 | 0]; c.fillRect(x * T + 1, y * T + 1, T - 2, T - 2);
-    c.fillStyle = '#ffffff08'; c.fillRect(x * T + 1, y * T + 1, T - 2, 2);
-    if (n > .8) line(c, [[x * T + 6, y * T + 9 + n * 9], [x * T + 18, y * T + 18], [x * T + 24, y * T + 33 - n * 6], [x * T + 37, y * T + 34]], '#14151899', 1.6);
+/* ---- the cavern, painted once ---- */
+function scene(c, g) {
+  const sky = c.createLinearGradient(0, 0, 0, H); sky.addColorStop(0, '#15161c'); sky.addColorStop(.55, '#231c22'); sky.addColorStop(1, '#3a1812'); c.fillStyle = sky; c.fillRect(0, 0, W, H);
+  glow(c, W / 2, H * .98, 520, '#ff4a1c', .2); glow(c, W / 2, 250, 260, '#8a3a2a', .35);
+  for (const [d, col] of [[0, '#1d1a21'], [1, '#17161b']]) {                                    // two rows of broken pillars and arches
+    for (let i = -1; i < 7; i++) { const x = i * 190 + d * 85 + noise(i, d) * 40, w = 34 + d * 10, top = 90 + d * 70 + noise(i, d + 7) * 130;
+      poly(c, [[x, H], [x + 3, top + 14], [x - 6, top + 8], [x + 8, top - 6 - noise(i, 3) * 26], [x + w * .6, top + 6], [x + w + 4, top - 4], [x + w - 3, top + 16], [x + w, H]], col);
+      if (noise(i, d + 11) > .35) { c.strokeStyle = col; c.lineWidth = 15; c.beginPath(); c.arc(x + w / 2 + 95, top + 100, 95, Math.PI * 1.02, Math.PI * (noise(i, 5) > .5 ? 1.98 : 1.6)); c.stroke(); } }
+    const mist = c.createLinearGradient(0, H * .35, 0, H); mist.addColorStop(0, '#6a2a1a00'); mist.addColorStop(1, '#6a2a1a40'); c.fillStyle = mist; c.fillRect(0, H * .35, W, H * .65);
   }
-  c.save(); c.translate(W / 2, H / 2); c.strokeStyle = '#8f2a1f55'; c.lineWidth = 5;                     // sigil burned into the court
-  for (const r of [118, 104]) { c.beginPath(); c.arc(0, 0, r, 0, TAU); c.stroke(); c.lineWidth = 2; }
-  for (let i = 0; i < 8; i++) { c.rotate(Math.PI / 4); poly(c, [[104, 0], [66, 13], [78, 0], [66, -13]], '#8f2a1f3a'); } c.restore();
-  for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
-    if (g.tile(x, y) === '^') { c.fillStyle = '#3a0f08'; c.fillRect(x * T, y * T, T, T); }
-    if (g.solid(x, y) && !g.solid(x, y + 1)) { const s = c.createLinearGradient(0, (y + 1) * T, 0, (y + 1) * T + 26); s.addColorStop(0, '#000000a0'); s.addColorStop(1, '#00000000'); c.fillStyle = s; c.fillRect(x * T, (y + 1) * T, T, 26); }
-  }
+  for (let i = 0; i < 9; i++) { const x = 70 + i * 118 + noise(i, 21) * 40, l = 50 + noise(i, 22) * 130; for (let y = T; y < T + l; y += 11) { c.strokeStyle = '#0e0e11'; c.lineWidth = 2.4; c.beginPath(); c.ellipse(x, y, (y / 11 | 0) % 2 ? 2 : 4, 7, 0, 0, TAU); c.stroke(); } }
+  for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) { const t = g.tile(x, y); if (t === '#') stone(c, g, x, y); else if (t === '=') plank(c, g, x, y); }
 }
-const LIFT = 15;
-function wallTile(c, g, x, y) {
-  const X = x * T, Y = y * T, up = !g.solid(x, y - 1), dn = !g.solid(x, y + 1), l = !g.solid(x - 1, y), r = !g.solid(x + 1, y);
-  c.fillStyle = '#17181c'; c.fillRect(X, Y - LIFT, T + .5, T + LIFT);
-  c.fillStyle = ['#42454d', '#3c3f47', '#484b53'][noise(x, y) * 3 | 0]; c.fillRect(X, Y - LIFT, T + .5, T + .5);
-  c.fillStyle = '#ffffff0d'; c.fillRect(X + 3, Y - LIFT + 3, T - 6, T / 2 - 4); c.fillStyle = '#0000002e'; c.fillRect(X, Y - LIFT + T - 2, T, 2); c.fillRect(X + T - 2, Y - LIFT, 2, T);
-  if (dn) { const f = c.createLinearGradient(0, Y + T - LIFT, 0, Y + T); f.addColorStop(0, '#26282e'); f.addColorStop(1, '#0c0d10'); c.fillStyle = f; c.fillRect(X, Y + T - LIFT, T + .5, LIFT);
-    poly(c, [[X + 14, Y + T - LIFT], [X + 20, Y + T - 3], [X + 26, Y + T - LIFT]], '#5b1c16'); }
-  c.fillStyle = '#8b8f99'; if (up) c.fillRect(X, Y - LIFT, T, 2.5); if (l) c.fillRect(X, Y - LIFT, 2.5, T); if (r) c.fillRect(X + T - 2.5, Y - LIFT, 2.5, T); if (dn) c.fillRect(X, Y + T - LIFT - 2.5, T, 2.5);
-  if (noise(x, y + 40) > .74) for (const m of [0, 1]) poly(c, [[X + 12 + m * 12, Y + 12], [X + 16 + m * 10, Y - LIFT - 6 + m * 5], [X + 20 + m * 10, Y + 13]], '#a5a9b3', '#1b1c20', 1);
+function stone(c, g, x, y) {
+  const X = x * T, Y = y * T, open = (i, j) => i >= 0 && j >= 0 && i < COLS && j < ROWS && !g.solid(i, j), up = open(x, y - 1), dn = open(x, y + 1), l = open(x - 1, y), r = open(x + 1, y), n = noise(x, y);
+  c.fillStyle = up || dn || l || r ? ['#363941', '#31343b', '#3a3d45'][n * 3 | 0] : ['#1f2126', '#22242a', '#1c1e23'][n * 3 | 0]; c.fillRect(X, Y, T + .5, T + .5);
+  c.fillStyle = '#00000038'; c.fillRect(X, Y + T - 2, T, 2); c.fillRect(X + (y % 2 ? 19 : T - 2), Y, 2, T); c.fillStyle = '#ffffff0b'; c.fillRect(X + 2, Y + 2, T - 5, 3);
+  if (n > .72) line(c, [[X + 7, Y + 12], [X + 16, Y + 19], [X + 21, Y + 32], [X + 33, Y + 35]], '#0d0e1088', 1.8);
+  if (up) { c.fillStyle = '#70757f'; c.fillRect(X, Y, T + .5, 6); c.fillStyle = '#b3b7bf'; c.fillRect(X, Y, T + .5, 2); poly(c, [[X, Y + 6], [X + 6, Y + 11], [X + 13, Y + 6], [X + 24, Y + 13], [X + 31, Y + 6]], '#70757f'); }
+  c.fillStyle = '#5c616b'; if (l) c.fillRect(X, Y, 2.5, T); if (r) c.fillRect(X + T - 2.5, Y, 2.5, T);
+  if (dn) { c.fillStyle = '#0a0b0d'; c.fillRect(X, Y + T - 5, T + .5, 5); c.fillStyle = '#7a2a18'; c.fillRect(X, Y + T - 1.5, T + .5, 1.5); }
 }
+/* an iron grate on chains: jump up through it, hold down to drop */
+function plank(c, g, x, y) {
+  const X = x * T, Y = y * T, l = g.tile(x - 1, y) !== '=', r = g.tile(x + 1, y) !== '=';
+  for (const [on, cx] of [[l && !g.solid(x - 1, y), X + 5], [r && !g.solid(x + 1, y), X + T - 5]]) if (on) for (let q = Y - 8, i = 0; q > Y - 84; q -= 11, i++) { c.globalAlpha = 1 - i / 8; c.strokeStyle = '#6b6f78'; c.lineWidth = 2; c.beginPath(); c.ellipse(cx, q, i % 2 ? 1.6 : 3.6, 6.5, 0, 0, TAU); c.stroke(); c.globalAlpha = 1; }
+  c.fillStyle = '#1a1b1f'; c.fillRect(X, Y, T + .5, 11); c.fillStyle = '#9da1aa'; c.fillRect(X, Y, T + .5, 2.5); c.fillStyle = '#4b4f58'; c.fillRect(X, Y + 2.5, T + .5, 3);
+  for (let i = 0; i < 4; i++) poly(c, [[X + i * 10 + 2, Y + 11], [X + i * 10 + 5, Y + 17], [X + i * 10 + 8, Y + 11]], '#1a1b1f');
+}
+const swell = (x, t) => Math.sin(x * .045 + t * 2.2) * 3 + Math.sin(x * .11 - t * 3.1) * 1.8;
 function lava(c, g, t) {
-  for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) if (g.tile(x, y) === '^') {
-    const X = x * T, Y = y * T; c.fillStyle = '#c8330f'; c.fillRect(X, Y, T, T);
-    for (let i = 0; i < 3; i++) { const a = t * .5 + noise(x + i, y) * 7; poly(c, [0, 1, 2, 3, 4].map(k => [X + 20 + Math.cos(a) * 8 * i + Math.cos(k * 1.26 + i) * (12 - i * 2), Y + 20 + Math.sin(a) * 8 + Math.sin(k * 1.26 + i) * (10 - i * 2)]), i === 1 ? '#2a0d08' : '#ff8a24'); }
-    glow(c, X + 20, Y + 20, 46, '#ff4a1c', .35 + .12 * Math.sin(t * 3 + x));
-  }
+  for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) if (g.tile(x, y) === '^' && g.tile(x - 1, y) !== '^') { let n = 1; while (g.tile(x + n, y) === '^') n++; pool(c, x * T, y * T + 9, n * T, T - 9, t, 1); }
+}
+function pool(c, X, Y, w, h, t, a) {
+  c.save(); c.beginPath(); c.moveTo(X, Y + h); for (let x = X; x <= X + w; x += 8) c.lineTo(x, Y + swell(x, t)); c.lineTo(X + w, Y + swell(X + w, t)); c.lineTo(X + w, Y + h); c.closePath();
+  const f = c.createLinearGradient(0, Y, 0, Y + Math.max(60, h)); f.addColorStop(0, '#ff7a22'); f.addColorStop(.25, '#d8380f'); f.addColorStop(1, '#5c1408'); c.globalAlpha *= a; c.fillStyle = f; c.fill();
+  c.beginPath(); for (let x = X; x <= X + w; x += 8) x === X ? c.moveTo(x, Y + swell(x, t)) : c.lineTo(x, Y + swell(x, t)); c.strokeStyle = '#ffe08a'; c.lineWidth = 3; c.stroke(); c.restore();
+  for (let i = 0; i < w / 40; i++) { const q = (t * .5 + noise(i, X)) % 1, x = X + 12 + noise(i, 5 + X) * (w - 24); glow(c, x, Y - q * 60, 7 * (1 - q), '#ff8a24', .9 * (1 - q)); }
+  glow(c, X + w / 2, Y, Math.min(320, w * .8), '#ff4a1c', .3 + .06 * Math.sin(t * 3));
 }
 function reeds(c, x, y, t, stir) {
-  const X = x * T, Y = y * T;
-  for (let i = 0; i < 9; i++) { const n = noise(x * 9 + i, y), bx = X + 3 + (i % 5) * 8.4, by = Y + 22 + (i > 4 ? 18 : 0), h = 24 + n * 14, sw = Math.sin(t * 1.6 + n * 9) * (3 + stir * 7);
-    poly(c, [[bx - 5, by], [bx - 1 + sw * .4, by - h * .6, bx + sw, by - h], [bx + 3 + sw * .4, by - h * .5, bx + 5, by]], n > .5 ? '#66613c' : '#4d4a2e', '#1f1e14', 1); }
+  const X = x * T, Y = y * T + T;
+  for (let i = 0; i < 8; i++) { const n = noise(x * 9 + i, y), bx = X + 2 + i * 5.2, h = 30 + n * 20, sw = Math.sin(t * 1.6 + n * 9) * (3 + stir * 7);
+    poly(c, [[bx - 4, Y], [bx - 1 + sw * .4, Y - h * .6, bx + sw, Y - h], [bx + 3 + sw * .4, Y - h * .5, bx + 4, Y]], n > .5 ? '#6b663e' : '#4d4a2e', '#1f1e14', 1); }
 }
 
 /* ---- portals ---- */
@@ -203,5 +222,5 @@ function zone(c, z, id, t) {
     for (let i = 0; i < 10; i++) { const a = i * TAU / 10 + t * 1.5, r = z.r * q; poly(c, [[Math.cos(a - .1) * r, Math.sin(a - .1) * r], [Math.cos(a) * (r - 27), Math.sin(a) * (r - 27)], [Math.cos(a + .1) * r, Math.sin(a + .1) * r]], k.bone, '#111', 1); } }
   c.restore();
 }
-window.Art = { W, H, LIFT, SKIN, noise, poly, line, disc, ring, glow, zap, dragon, floor, wallTile, lava, reeds, portal, rune, portalBolt, shot, zone };
+window.Art = { W, H, SKIN, noise, poly, line, disc, ring, glow, zap, dragon, scene, lava, pool, swell, reeds, portal, rune, portalBolt, shot, zone };
 })();

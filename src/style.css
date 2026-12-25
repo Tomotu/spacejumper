@@ -37,7 +37,7 @@ kbd{font:600 13px/1 "Segoe UI",sans-serif;color:var(--ink);background:var(--iron
 .pad i{position:absolute;inset:0;margin:auto;width:42%;height:42%;border-radius:50%;background:#ffffff40}
 .pad span{position:absolute;inset:0;display:grid;place-items:center;font-size:13px;font-weight:600;pointer-events:none}
 .pad.ready{background:var(--blood);border-color:#fff}
-[data-pad=move]{left:18px;bottom:22px}[data-pad=atk]{right:18px;bottom:22px}[data-pad=portal]{right:142px;bottom:14px}[data-pad=sup]{right:130px;bottom:90px}[data-pad=dash]{right:44px;bottom:150px}
+[data-pad=move]{left:18px;bottom:22px}[data-pad=atk]{right:18px;bottom:22px}[data-pad=portal]{right:142px;bottom:14px}[data-pad=sup]{right:130px;bottom:90px}[data-pad=dash]{right:52px;bottom:148px}[data-pad=jump]{right:214px;bottom:20px;width:76px;height:76px}
 @media(max-width:820px){#picks{grid-template-columns:1fr 1fr}.pick span{display:none}#menu{justify-content:flex-start;gap:12px;padding:14px}#go{margin:0;width:100%}.seg{width:100%}.seg button{flex:1;padding:6px 8px}}
 @media(max-height:700px) and (min-width:821px){.pick canvas{aspect-ratio:1.9}#menu{gap:10px;padding-block:10px}h1{font-size:40px}}
 @media(max-height:480px) and (min-width:560px){#picks{grid-template-columns:repeat(4,minmax(0,1fr))}.pick span{display:none}.pick strong{font-size:22px}#menu{justify-content:flex-start}}
