@@ -22,7 +22,9 @@ Online duels and brawls work only on the hosted claude.ai page, for signed-in pe
 - `src/core.js`: dragons, maps, fighting rules and portals, with no browser code
 - `src/ai.js`: CPU rivals, which plan their jumps and portals
 - `src/net.js`: online play: state messages, prediction, finding a rival
-- `src/art.js`: drawing
+- `src/view3d.js`: the 3D arena and dragons, built from code. Lowers its own detail if frames get slow
+- `src/art.js`: 2D effects on top, and the flat version used where 3D is unavailable (or with `?flat` on the address)
+- `vendor/three.min.js`: three.js 0.188, MIT licence, trimmed to the parts used
 - `src/main.js`: input, sound, effects, page
 - `tests/arena.test.js`: simulated fights, including a balance check. Run with `node --test`.
 - `tests/net.test.js`: online fights over a simulated bad connection

@@ -4,6 +4,9 @@ const { Game, DRAGONS, MAPS, T, COLS, ROWS, STEP, HALF, DASH_CD, PORTAL_CD, tang
 const { W, H, SKIN, poly, line, disc, ring, glow, zap } = Art, $ = id => document.getElementById(id), TAU = Math.PI * 2;
 const cv = $('game'), ctx = cv.getContext('2d'), calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const layer = () => { const c = document.createElement('canvas'); return [c, c.getContext('2d')]; };
+/* 3D where the device can do it, the flat drawing otherwise */
+const no3d = new URLSearchParams(location.search).has('flat'), attempt = fn => { try { return fn(); } catch (e) { console.warn('No 3D here, drawing flat instead.', e); return null; } };
+const gl = !no3d && window.View3D ? attempt(() => View3D.create($('gl'), matchMedia('(pointer: coarse)').matches)) : null, posed = gl && attempt(() => View3D.stage()); if (!gl) $('gl').remove();
 const [floorC, floorX] = layer(), [snapC, snapX] = layer();
 
 /* ---- choices, remembered ---- */
@@ -30,9 +33,9 @@ function resize() {
   const vw = innerWidth, vh = innerHeight, w = Math.min(vw, vh * W / H);
   scale = w * Math.min(2, devicePixelRatio || 1) / W;
   for (const c of [cv, floorC, snapC]) { c.width = Math.round(W * scale); c.height = Math.round(H * scale); }
-  cv.style.width = w + 'px'; cv.style.height = w * H / W + 'px'; if (game) paint();
+  for (const c of [cv, $('gl')]) if (c) { c.style.width = w + 'px'; c.style.height = w * H / W + 'px'; } gl?.size(w, w * H / W); if (game) paint();
 }
-function paint() { floorX.setTransform(scale, 0, 0, scale, 0, 0); Art.scene(floorX, game); }
+function paint() { if (gl) return gl.build(game); floorX.setTransform(scale, 0, 0, scale, 0, 0); Art.scene(floorX, game); }
 
 /* ---- sound ---- */
 let ac, noiseBuf;
@@ -187,7 +190,8 @@ function animate(dt) {
 
 /* ---- drawing ---- */
 const seenBy = f => !playing || twoUp() || f.id === me || !game.hidden(f, game.fighters[me]);
-function figure(c, f) { const v = views[f.id]; Art.dragon(c, f.kit.id, { ...v, x: f.x, y: f.y, t: clock, power: f.charge >= 1 ? 1 : f.charge * .4, charge: v.charge || 0 }); }
+const poseOf = f => ({ ...views[f.id], x: f.x, y: f.y, t: clock, power: f.charge >= 1 ? 1 : f.charge * .4, charge: views[f.id].charge || 0 });
+const figure = (c, f) => Art.dragon(c, f.kit.id, poseOf(f));
 const front = (c, p) => { const [tx, ty] = tangent(p), F = 1500; c.beginPath(); c.moveTo(p.x + tx * F, p.y + ty * F); c.lineTo(p.x + (tx + p.nx) * F, p.y + (ty + p.ny) * F); c.lineTo(p.x + (p.nx - tx) * F, p.y + (p.ny - ty) * F); c.lineTo(p.x - tx * F, p.y - ty * F); c.clip(); };
 function drawFighter(c, f, links) {
   const v = views[f.id], k = SKIN[f.kit.id]; if (f.dead || !seenBy(f)) return;
@@ -195,7 +199,8 @@ function drawFighter(c, f, links) {
   for (const t of v.trail) { c.save(); c.globalAlpha = t.t * 1.6; c.globalCompositeOperation = 'lighter'; c.translate(t.x, t.y); c.rotate(t.a); poly(c, [[34, 0], [-6, 13], [-34, 0], [-6, -13]], k.hot); c.restore(); }
   const link = links.find(([p]) => { const a = game.local(p, f.x, f.y); return a.d > -9 && a.d < (v.warpT > 0 ? 95 : 42) && Math.abs(a.o) < HALF - 14; });
   c.save(); if (inReeds) c.globalAlpha = .72; if (f.safe > 0 && f.strike <= 0) c.globalAlpha *= .55 + .3 * Math.sin(clock * 30);
-  if (link) { const [p, q] = link; c.save(); front(c, p); figure(c, f); c.restore(); c.save(); front(c, q); c.transform(...portalMatrix(p, q)); figure(c, f); c.restore(); }
+  if (gl) { /* the 3D view draws the dragon */ }
+  else if (link) { const [p, q] = link; c.save(); front(c, p); figure(c, f); c.restore(); c.save(); front(c, q); c.transform(...portalMatrix(p, q)); figure(c, f); c.restore(); }
   else { if (f.ground) { c.save(); c.globalAlpha *= .4; c.fillStyle = '#000'; c.beginPath(); c.ellipse(f.x, f.y + 18, 30, 4, 0, 0, TAU); c.fill(); c.restore(); } figure(c, f); }
   c.restore();
   if (f.strike > 0) for (let i = 0; i < 4; i++) { const a = Math.random() * TAU; zap(c, f.x, f.y, f.x + Math.cos(a) * 60, f.y + Math.sin(a) * 60, k.hot, 4); }
@@ -238,21 +243,23 @@ function aimGuide(c) {
 }
 function draw() {
   const c = ctx, links = game.links(); c.setTransform(scale, 0, 0, scale, 0, 0); c.globalAlpha = 1;
-  if (shake > .3) c.translate((Math.random() - .5) * shake, (Math.random() - .5) * shake);
-  c.drawImage(floorC, 0, 0, W, H);
+  const shift = [(Math.random() - .5) * shake, (Math.random() - .5) * shake], stir = (x, y) => game.fighters.some(f => !f.dead && seenBy(f) && Math.abs(f.x - (x + .5) * T) < 44 && Math.abs(f.y - (y + .5) * T) < 44) ? 1 : 0;
+  if (gl) { c.clearRect(0, 0, W, H); gl.draw({ game, views, t: clock, me, real: pace, shake, shift, links, seen: seenBy, poseOf, stir, playing, calm }); }
+  if (shake > .3) c.translate(...shift);
+  if (!gl) c.drawImage(floorC, 0, 0, W, H);
   for (const z of game.zones) Art.zone(c, z, game.fighters[z.owner].kit.id, clock);
   aimGuide(c);
   const door = f => links.some(([p]) => { const a = game.local(p, f.x, f.y); return a.d < 95 && a.d > -9 && Math.abs(a.o) < HALF; });
   for (const f of game.fighters) if (!door(f)) drawFighter(c, f, links);
-  Art.lava(c, game, clock);
-  for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) if (game.tile(x, y) === '~') Art.reeds(c, x, y, clock, game.fighters.some(f => !f.dead && seenBy(f) && Math.abs(f.x - (x + .5) * T) < 44 && Math.abs(f.y - (y + .5) * T) < 44) ? 1 : 0);
-  for (const s of game.shots) { const k = SKIN[game.fighters[s.owner].kit.id]; if (s.trail) { c.save(); c.globalCompositeOperation = 'lighter'; c.lineCap = 'round'; s.trail.forEach((p, i) => { if (i) { c.globalAlpha = i / s.trail.length * .5; line(c, [s.trail[i - 1], p], k.hot, s.size * 1.3 * i / s.trail.length); } }); c.restore(); } Art.shot(c, s, game.fighters[s.owner].kit.id, clock); }
-  if (links.length) { snapX.setTransform(1, 0, 0, 1, 0, 0); snapX.drawImage(cv, 0, 0); }
-  for (const [p, q] of links) beyond(c, p, q);
-  for (const f of game.fighters) f.portals.forEach(p => p && Art.portal(c, p, f.kit.id, clock - (p.seen ??= clock), f.portals[0] && f.portals[1], clock));
+  if (!gl) Art.lava(c, game, clock);
+  if (!gl) for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) if (game.tile(x, y) === '~') Art.reeds(c, x, y, clock, stir(x, y));
+  for (const s of game.shots) { const k = SKIN[game.fighters[s.owner].kit.id]; if (s.trail) { c.save(); c.globalCompositeOperation = 'lighter'; c.lineCap = 'round'; s.trail.forEach((p, i) => { if (i) { c.globalAlpha = i / s.trail.length * .5; line(c, [s.trail[i - 1], p], k.hot, s.size * 1.3 * i / s.trail.length); } }); c.restore(); } if (!gl) Art.shot(c, s, game.fighters[s.owner].kit.id, clock); }
+  if (!gl && links.length) { snapX.setTransform(1, 0, 0, 1, 0, 0); snapX.drawImage(cv, 0, 0); }
+  if (!gl) for (const [p, q] of links) beyond(c, p, q);
+  if (!gl) for (const f of game.fighters) f.portals.forEach(p => p && Art.portal(c, p, f.kit.id, clock - (p.seen ??= clock), f.portals[0] && f.portals[1], clock));
   for (const f of game.fighters) if (door(f)) drawFighter(c, f, links);
   for (const b of game.bolts) Art.portalBolt(c, b, game.fighters[b.owner].kit.id, clock);
-  if (game.inset > 0) Art.pool(c, 0, H - game.inset, W, game.inset, clock, .62);
+  if (game.inset > 0) { if (!gl) Art.pool(c, 0, H - game.inset, W, game.inset, clock, .62); }
   else if (game.mode === 'duel' && game.time > 35 && playing) { c.globalAlpha = .5 + .5 * Math.sin(clock * 12); label(c, 'Lava is rising', W / 2, H - 60, 30, '#ff7a22'); c.globalAlpha = 1; }
   for (const f of fx) {
     const q = 1 - f.life; c.globalAlpha = Math.min(1, f.life * 1.5);
@@ -260,7 +267,7 @@ function draw() {
     else if (f.k === 'wave') ring(c, f.x, f.y, f.r * (1 - Math.pow(f.life, 3)), f.col, f.w * f.life);
     else if (f.k === 'glow') glow(c, f.x, f.y, f.r * (.6 + q * .4), f.col, f.life);
     else if (f.k === 'zap') zap(c, f.x, f.y, f.x1, f.y1, f.col, f.w * f.life, 12);
-    else if (f.k === 'shut') Art.portal(c, f.p, f.id, 9, false, clock, q);
+    else if (f.k === 'shut') !gl && Art.portal(c, f.p, f.id, 9, false, clock, q);
     else if (f.k === 'text') label(c, f.text, f.x, f.y, f.size * (1 + Math.max(0, f.life - .8) * 2.4), f.col);
   }
   c.globalAlpha = 1; for (const f of game.fighters) bars(c, f);
@@ -283,7 +290,7 @@ for (const n of ['mode', 'foe', 'level']) $(n).onclick = e => { if (e.target.dat
 function portraits() {
   faces.forEach((c, i) => { const id = DRAGONS[i].id, k = SKIN[id], on = pick.a === i || (pick.b === i && pick.foe !== 'net'), t = clock + i; c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, 500, 400); c.translate(262, 268); c.scale(3.15, 3.15); glow(c, 0, -20, 78, k.hot, .35);
     const ch = []; let x = -24, y = 1, d = Math.PI - .15; for (let n = 0; n < 9; n++) { ch.push([x, y]); d += (n < 4 ? -.05 : .27) + Math.sin(t * 2.2 - n * .6) * .07; x += Math.cos(d) * 8; y += Math.sin(d) * 8; }
-    c.globalAlpha = 1; Art.dragon(c, id, { x: 0, y: 0, turn: 1, lean: -.12, head: -.12 + Math.sin(t * 1.3) * .22, wing: .1 + .1 * Math.sin(t * 1.7), fold: on ? 0 : .3, run: 1, stride: 0, air: 0, squash: 0, chain: ch, jaw: on ? .5 + .5 * Math.sin(t * 3) : 0, charge: 0, kick: 0, flash: 0, power: on ? 1 : .3, t });
+    c.globalAlpha = 1; const pose = { x: 0, y: 0, turn: 1, lean: -.12, head: -.12 + Math.sin(t * 1.3) * .22, wing: .1 + .1 * Math.sin(t * 1.7), fold: on ? 0 : .3, run: 1, stride: 0, air: 0, squash: 0, chain: ch, jaw: on ? .5 + .5 * Math.sin(t * 3) : 0, charge: 0, kick: 0, flash: 0, power: on ? 1 : .3, t }; if (posed) { c.setTransform(1, 0, 0, 1, 0, 0); posed(c, i, pose, Math.sin(t * .5) * .32 - .12); } else Art.dragon(c, id, pose);
  });
 }
 function menu() { hangUp(); playing = false; $('menu').hidden = false; $('top').hidden = $('card').hidden = true; $('touch').hidden = true; newMatch(true); game.countdown = 0; refresh(); }
@@ -369,9 +376,9 @@ $('netStop').onclick = () => { stopSeeking(); $('net').hidden = true; };
 $('netGo').onclick = () => { lobby?.say?.({ r: 1 }); $('netGo').disabled = true; setTimeout(() => { $('netGo').disabled = false; }, 1500); };
 
 /* ---- loop: fixed steps, so speed never depends on the screen ---- */
-let last = performance.now(), acc = 0;
+let last = performance.now(), acc = 0, pace = .016;
 function frame(now) {
-  const real = Math.min(.05, (now - last) / 1000); last = now; clock += real;
+  const real = Math.min(.05, (now - last) / 1000); last = now; clock += real; pace = real;
   freeze -= real; slow -= real; let dt = net ? real : freeze > 0 ? 0 : slow > 0 ? real * .3 : real;   // both sides must keep the same clock online
   acc += dt; let used = false;
   if (net) { used = netFrame(); } else if (acc >= STEP) { const people = brains.map((b, i) => b ? null : human(i)); while (acc >= STEP) { game.step(brains.map((b, i) => b ? b.think(game, STEP) : people[i])); acc -= STEP; used = true; if (people.some(Boolean)) people.forEach(p => p && (p.dash = p.sup = false)); } }
@@ -387,6 +394,6 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 menu(); resize(); addEventListener('resize', resize);
-window.arena = { get game() { return game; }, get brains() { return brains; }, get net() { return net; }, get views() { return views; } };
+window.arena = { get game() { return game; }, get brains() { return brains; }, get net() { return net; }, get views() { return views; }, gl };
 requestAnimationFrame(frame);
 })();
